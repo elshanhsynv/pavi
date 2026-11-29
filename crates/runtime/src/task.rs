@@ -82,6 +82,10 @@ impl OpenTask {
 
     /// How much of the open is done, from 0 to 1: the files of a folder opened,
     /// or the share of a CSV, JSON or Arrow file read. 0 for a Parquet file.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a 0-to-1 share needs no more than f32"
+    )]
     pub fn progress(&self) -> f32 {
         (self.progress.scanned_rows() as f64 / crate::scheduler::OPEN_PROGRESS_SCALE).min(1.0)
             as f32

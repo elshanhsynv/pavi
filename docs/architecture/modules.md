@@ -59,7 +59,7 @@ crates/parquet/src/            (parquet_reader)
 ├── remote.rs       URLs (ADR 0008): resolving s3/gs/az URLs, SigV4, RemoteObject (range requests, range cache, download), RemoteReader (ChunkReader)
 ├── statistics.rs   row-group statistics → display text, typed by the column's Arrow type
 ├── metadata.rs     DatasetMetadata, RowGroupInfo, ColumnInfo, ColumnStatistics; row→row-group math
-├── page.rs         PAGE_ROWS = 4096, PageKey, RowWindow, DataPage
+├── page.rs         PAGE_ROWS = 4096 (and PAGE_LEN, the same as a usize), PageKey, RowWindow, DataPage
 ├── cache.rs        PageCache (LRU in a VecDeque), PageCacheLimits (8 pages / 128 MB), stats
 ├── projection.rs   Projection (ordered, de-duplicated top-level column indexes)
 ├── filter.rs       FilterExpr (AND/OR tree), Comparison, FilterOp: text parser, schema validation, batch evaluation, stats pruning, Display
@@ -86,6 +86,7 @@ crates/query/src/              (pavi_query)
 
 crates/app/src/                (pavi)
 ├── main.rs         NativeOptions + eframe::run_native
+├── cast.rs         count, index, narrow: the deliberate lossy conversions for screen math and progress
 ├── app.rs          PaviApp + Dataset: actions (open, filter, SQL, sort, export, chart, profile), polling, grid window
 ├── pages.rs        SourcePages: source-grid page reads in flight, 8-page cache, off-screen cancellation
 ├── results.rs      FilteredGrid, QueryKind, MatchCount: the bounded filter/SQL/sort result window, its size and jumps (ADR 0012)

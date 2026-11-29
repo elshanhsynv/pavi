@@ -817,6 +817,11 @@ fn format_number_is_plain(text: &str) -> bool {
 
 /// A chart axis tick label for `value`: decimals to suit `step` (the distance
 /// between ticks), and k, M, G or T for large values.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the decimal count is clamped to 0..=9"
+)]
 pub fn axis_number(value: f64, step: f64) -> String {
     if !value.is_finite() {
         return value.to_string();
@@ -855,6 +860,18 @@ fn trim_zeros(text: String) -> String {
     }
 }
 
+/// `value` as an `i64`, when it is finite and within `i64`'s range; the
+/// fraction is dropped. `None` instead of `as`'s silent saturation.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "checked against i64's range first"
+)]
+pub fn whole_i64(value: f64) -> Option<i64> {
+    // -2^63 and 2^63 are exact in f64; every value between them converts as is.
+    const LIMIT: f64 = 9_223_372_036_854_775_808.0;
+    (-LIMIT..LIMIT).contains(&value).then_some(value as i64)
+}
+
 /// The text of a stored date, timestamp or time-of-day value (days, or the
 /// type's unit), formatted as a cell of `data_type` is. `None` for other types
 /// or values outside the type's range.
@@ -866,42 +883,39 @@ pub fn temporal_text(data_type: &DataType, value: f64) -> Option<String> {
     };
     use arrow_schema::TimeUnit;
 
-    if !value.is_finite() {
-        return None;
-    }
-    let whole = value.round();
+    let whole = whole_i64(value.round())?;
     let array: std::sync::Arc<dyn Array> = match data_type {
         DataType::Date32 => {
-            std::sync::Arc::new(Date32Array::from(vec![i32::try_from(whole as i64).ok()?]))
+            std::sync::Arc::new(Date32Array::from(vec![i32::try_from(whole).ok()?]))
         }
-        DataType::Date64 => std::sync::Arc::new(Date64Array::from(vec![whole as i64])),
+        DataType::Date64 => std::sync::Arc::new(Date64Array::from(vec![whole])),
         DataType::Timestamp(unit, zone) => {
             let zone = zone.clone();
             match unit {
                 TimeUnit::Second => std::sync::Arc::new(
-                    TimestampSecondArray::from(vec![whole as i64]).with_timezone_opt(zone),
+                    TimestampSecondArray::from(vec![whole]).with_timezone_opt(zone),
                 ),
                 TimeUnit::Millisecond => std::sync::Arc::new(
-                    TimestampMillisecondArray::from(vec![whole as i64]).with_timezone_opt(zone),
+                    TimestampMillisecondArray::from(vec![whole]).with_timezone_opt(zone),
                 ),
                 TimeUnit::Microsecond => std::sync::Arc::new(
-                    TimestampMicrosecondArray::from(vec![whole as i64]).with_timezone_opt(zone),
+                    TimestampMicrosecondArray::from(vec![whole]).with_timezone_opt(zone),
                 ),
                 TimeUnit::Nanosecond => std::sync::Arc::new(
-                    TimestampNanosecondArray::from(vec![whole as i64]).with_timezone_opt(zone),
+                    TimestampNanosecondArray::from(vec![whole]).with_timezone_opt(zone),
                 ),
             }
         }
-        DataType::Time32(TimeUnit::Second) => std::sync::Arc::new(Time32SecondArray::from(vec![
-            i32::try_from(whole as i64).ok()?,
-        ])),
+        DataType::Time32(TimeUnit::Second) => {
+            std::sync::Arc::new(Time32SecondArray::from(vec![i32::try_from(whole).ok()?]))
+        }
         DataType::Time32(_) => std::sync::Arc::new(Time32MillisecondArray::from(vec![
-            i32::try_from(whole as i64).ok()?,
+            i32::try_from(whole).ok()?,
         ])),
         DataType::Time64(TimeUnit::Microsecond) => {
-            std::sync::Arc::new(Time64MicrosecondArray::from(vec![whole as i64]))
+            std::sync::Arc::new(Time64MicrosecondArray::from(vec![whole]))
         }
-        DataType::Time64(_) => std::sync::Arc::new(Time64NanosecondArray::from(vec![whole as i64])),
+        DataType::Time64(_) => std::sync::Arc::new(Time64NanosecondArray::from(vec![whole])),
         _ => return None,
     };
     scalar_text(array.as_ref(), 0).ok().flatten()
@@ -1466,7 +1480,7 @@ pub(crate) mod tests {
     #[test]
     fn caps_nested_values_by_item_count_and_display_limit() {
         let values = ListArray::from_iter_primitive::<Int32Type, _, _>([Some(
-            (0..MAX_NESTED_ITEMS as i32 + 20)
+            (0..i32::try_from(MAX_NESTED_ITEMS).unwrap() + 20)
                 .map(Some)
                 .collect::<Vec<_>>(),
         )]);
@@ -1499,6 +1513,12 @@ pub(crate) mod tests {
             Some("1970-01-02T00:00:00")
         );
         assert_eq!(temporal_text(&DataType::Int32, 1.0), None);
+        // Beyond i64: no text, not the saturated i64::MAX date.
+        assert_eq!(temporal_text(&DataType::Date64, 1e30), None);
+        assert_eq!(temporal_text(&DataType::Date64, f64::NAN), None);
+        assert_eq!(whole_i64(-9_223_372_036_854_775_808.0), Some(i64::MIN));
+        assert_eq!(whole_i64(9_223_372_036_854_775_808.0), None);
+        assert_eq!(whole_i64(-2.7), Some(-2));
     }
 
     #[test]

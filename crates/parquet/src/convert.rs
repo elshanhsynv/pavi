@@ -19,7 +19,7 @@ use parquet::{arrow::ArrowWriter, basic::Compression, file::properties::WriterPr
 pub use crate::encoding::TextEncoding;
 use crate::{
     encoding::Decoded,
-    page::PAGE_ROWS,
+    page::PAGE_LEN,
     source::{Cancelled, GuardedReader, panic_message},
     spill::TempFolder,
 };
@@ -31,7 +31,7 @@ pub const MAX_INFER_ROWS: usize = 10_000;
 /// Rows read and written at a time.
 pub(crate) const BATCH_ROWS: usize = 8_192;
 /// Rows per row group of the converted file, so filters can skip row groups.
-const ROW_GROUP_ROWS: usize = 64 * PAGE_ROWS as usize;
+const ROW_GROUP_ROWS: usize = 64 * PAGE_LEN;
 /// A row group is written out once this much is buffered, whatever its rows.
 const MAX_BUFFERED_BYTES: usize = 64 * 1024 * 1024;
 /// Bytes of a CSV file looked at to guess its delimiter.
@@ -844,7 +844,7 @@ fn check_arrow_layout<R: Read + Seek>(file: &mut R, length: u64, file_format: bo
             *footer_length + 18 <= length && *footer_length <= MAX_ARROW_MESSAGE_BYTES
         })
         .ok_or_else(|| anyhow!("malformed Arrow data: the footer length is impossible"))?;
-    let mut footer = vec![0_u8; footer_length as usize];
+    let mut footer = vec![0_u8; usize::try_from(footer_length).context("Arrow footer length")?];
     file.seek(SeekFrom::Start(length - 10 - footer_length))?;
     file.read_exact(&mut footer)?;
     let footer = arrow_ipc::root_as_footer(&footer)
@@ -918,7 +918,7 @@ fn read_message<R: Read + Seek>(
     {
         bail!("malformed Arrow data: a message runs past the end of the file");
     }
-    let mut bytes = vec![0_u8; message_length as usize];
+    let mut bytes = vec![0_u8; usize::try_from(message_length).context("Arrow message length")?];
     file.seek(SeekFrom::Start(start))?;
     file.read_exact(&mut bytes)?;
     arrow_ipc::root_as_message(&bytes)

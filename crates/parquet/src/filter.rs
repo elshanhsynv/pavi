@@ -769,11 +769,11 @@ impl Comparison {
             // Unsigned values are stored with the same bits as signed ones.
             DataType::UInt8 | DataType::UInt16 | DataType::UInt32 => u32::try_from(int()?)
                 .ok()
-                .map(|value| BloomKey::Int32(value as i32)),
+                .map(|value| BloomKey::Int32(value.cast_signed())),
             DataType::Int64 => i64::try_from(int()?).ok().map(BloomKey::Int64),
             DataType::UInt64 => u64::try_from(int()?)
                 .ok()
-                .map(|value| BloomKey::Int64(value as i64)),
+                .map(|value| BloomKey::Int64(value.cast_signed())),
             data_type if is_string(data_type) => {
                 Some(BloomKey::Bytes(self.value.as_bytes().to_vec()))
             }
@@ -817,7 +817,7 @@ impl Comparison {
             // filter value the same way, so `x == 9.083333` matches the cell that
             // displays as 9.083333.
             DataType::Float32 => Number::parse(value).map(|number| match number {
-                Number::Float(float) => Number::Float(f64::from(float as f32)),
+                Number::Float(float) => Number::Float(f64::from(nearest_f32(float))),
                 int @ Number::Int(_) => int,
             }),
             data_type if is_numeric(data_type) => Number::parse(value),
@@ -1327,7 +1327,8 @@ fn iso_duration_nanos(value: &str) -> Option<i128> {
             let mut nanos = whole.checked_mul(*size)?;
             if !fraction.is_empty() {
                 let digits = fraction.get(..fraction.len().min(9))?;
-                let scaled = digits.parse::<i128>().ok()? * 10_i128.pow(9 - digits.len() as u32);
+                let missing = 9 - u32::try_from(digits.len()).ok()?;
+                let scaled = digits.parse::<i128>().ok()? * 10_i128.pow(missing);
                 nanos = nanos.checked_add(scaled)?;
             }
             total = total.checked_add(nanos)?;
@@ -1443,16 +1444,27 @@ fn parse_timestamp(value: &str, unit: TimeUnit, timezone: Option<&str>) -> Optio
     }
 }
 
+/// The f32 nearest to `value`, as a Float32 column stores it.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "rounding to f32 is the point"
+)]
+fn nearest_f32(value: f64) -> f32 {
+    value as f32
+}
+
 fn int32_statistic(value: i32, data_type: &DataType) -> Number {
     match data_type {
-        DataType::UInt8 | DataType::UInt16 | DataType::UInt32 => Number::Int((value as u32).into()),
+        DataType::UInt8 | DataType::UInt16 | DataType::UInt32 => {
+            Number::Int(value.cast_unsigned().into())
+        }
         _ => Number::Int(value.into()),
     }
 }
 
 fn int64_statistic(value: i64, data_type: &DataType) -> Number {
     match data_type {
-        DataType::UInt64 => Number::Int((value as u64).into()),
+        DataType::UInt64 => Number::Int(value.cast_unsigned().into()),
         _ => Number::Int(value.into()),
     }
 }
@@ -2460,8 +2472,8 @@ mod tests {
     fn reads_unsigned_statistics_as_unsigned() {
         // u32 3_000_000_000 and 3_000_000_001 as stored in Parquet's signed INT32.
         let stats = Statistics::int32(
-            Some(3_000_000_000_u32 as i32),
-            Some(3_000_000_001_u32 as i32),
+            Some(3_000_000_000_u32.cast_signed()),
+            Some(3_000_000_001_u32.cast_signed()),
             None,
             Some(0),
             false,
@@ -2477,8 +2489,8 @@ mod tests {
         assert!(!might_match("x > 3000000001"));
 
         let stats = Statistics::int64(
-            Some(((1_u64 << 63) + 5) as i64),
-            Some(((1_u64 << 63) + 6) as i64),
+            Some(((1_u64 << 63) + 5).cast_signed()),
+            Some(((1_u64 << 63) + 6).cast_signed()),
             None,
             Some(0),
             false,

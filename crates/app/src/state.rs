@@ -275,6 +275,11 @@ impl Default for GridState {
     }
 }
 
+/// `delta` as an `isize`, saturating: a move past the end stops at the end.
+pub(crate) fn saturating_isize(delta: i64) -> isize {
+    isize::try_from(delta).unwrap_or(if delta < 0 { isize::MIN } else { isize::MAX })
+}
+
 impl GridState {
     pub fn reset(&mut self) -> GenerationId {
         self.generation = GenerationId(self.generation.0.saturating_add(1));
@@ -411,7 +416,7 @@ impl GridState {
             .saturating_add_signed(row_delta)
             .min(self.rows.saturating_sub(1));
         let next_column = column
-            .saturating_add_signed(column_delta as isize)
+            .saturating_add_signed(saturating_isize(column_delta))
             .min(self.columns.saturating_sub(1));
         if extend {
             self.extend_selection(next_row, next_column)

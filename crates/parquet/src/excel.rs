@@ -29,6 +29,7 @@ use crate::{
     convert::{BATCH_ROWS, FileFormat, ImportOptions, ImportReport, ParquetSink},
     source::{Cancelled, panic_message},
     spill::TempFolder,
+    value::whole_i64,
 };
 
 /// Largest uncompressed size of what an `.xlsx` or `.xlsm` workbook keeps in
@@ -228,7 +229,15 @@ impl Workbook {
                 let mut checked = 0_u32;
                 let (top, left) = range.start().unwrap_or((0, 0));
                 for (row, column, value) in range.used_cells() {
-                    let (row, column) = (top + row as u32, left + column as u32);
+                    let (row, column) = (
+                        u32::try_from(row).ok().and_then(|row| top.checked_add(row)),
+                        u32::try_from(column)
+                            .ok()
+                            .and_then(|column| left.checked_add(column)),
+                    );
+                    let (Some(row), Some(column)) = (row, column) else {
+                        bail!("cell position beyond the sheet's limit");
+                    };
                     if row >= checked.saturating_add(PROGRESS_ROWS) {
                         checked = row;
                         if stop(f64::from(row) / f64::from(last)) {
@@ -361,7 +370,7 @@ fn parse_iso(text: &str) -> Option<(i64, i64)> {
         if hour > 23 || minute > 59 || !(0.0..61.0).contains(&second) {
             return None;
         }
-        millis = (hour * 60 + minute) * 60_000 + (second * 1000.0).round() as i64;
+        millis = (hour * 60 + minute) * 60_000 + whole_i64((second * 1000.0).round())?;
     }
     Some((days_from_civil(year, month, day), millis))
 }
@@ -428,7 +437,7 @@ impl Column {
         match self {
             Self::Int(builder) => builder.append_option(match value {
                 Data::Int(number) => Some(*number),
-                Data::Float(number) => Some(*number as i64),
+                Data::Float(number) => whole_i64(*number),
                 _ => None,
             }),
             Self::Float(builder) => builder.append_option(match value {
@@ -448,7 +457,7 @@ impl Column {
             ),
             Self::Duration(builder) => builder.append_option(match value {
                 Data::DateTime(date) if date.is_duration() => {
-                    Some((date.as_f64() * 86_400_000.0).round() as i64)
+                    whole_i64((date.as_f64() * 86_400_000.0).round())
                 }
                 _ => None,
             }),
@@ -679,7 +688,7 @@ mod tests {
         let batch = source
             .read_window(
                 0,
-                source.row_count() as usize,
+                usize::try_from(source.row_count()).unwrap(),
                 &Projection::all(source.column_count()),
             )
             .unwrap();
@@ -702,7 +711,9 @@ mod tests {
             .enumerate()
         {
             if !name.is_empty() {
-                sheet.write_string(0, column as u16, *name).unwrap();
+                sheet
+                    .write_string(0, u16::try_from(column).unwrap(), *name)
+                    .unwrap();
             }
         }
         sheet.write_number(1, 0, 1).unwrap();

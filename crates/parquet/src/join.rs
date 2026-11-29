@@ -282,13 +282,15 @@ pub fn join(
                         let matches = key.as_ref().and_then(|key| table.rows.get(key));
                         match matches {
                             Some(matches) => {
+                                let row = u32::try_from(row).context("probe batch too long")?;
                                 for &build_row in matches {
-                                    probe_rows.push(row as u32);
+                                    probe_rows.push(row);
                                     build_rows.push(Some(build_row));
                                 }
                             }
                             None if kind == JoinKind::Left => {
-                                probe_rows.push(row as u32);
+                                probe_rows
+                                    .push(u32::try_from(row).context("probe batch too long")?);
                                 build_rows.push(None);
                             }
                             None => {}
@@ -363,7 +365,8 @@ impl BuildTable {
                         Some(key) => {
                             bytes +=
                                 key.iter().map(scalar_bytes).sum::<usize>() + ROW_OVERHEAD_BYTES;
-                            table.entry(key).or_insert_with(Vec::new).push(rows as u32);
+                            let row = u32::try_from(rows).context("join table too long")?;
+                            table.entry(key).or_insert_with(Vec::new).push(row);
                         }
                         None => {
                             has_null_key = true;

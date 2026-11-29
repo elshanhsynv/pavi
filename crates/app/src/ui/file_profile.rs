@@ -40,9 +40,9 @@ impl PaviApp {
                         } else {
                             format!(
                                 " {}",
-                                super::status::percent(
-                                    (task.scanned_rows() as f64 / rows as f64).min(1.0) as f32
-                                )
+                                super::status::percent(crate::cast::narrow(
+                                    (task.scanned_rows() as f64 / rows as f64).min(1.0),
+                                ))
                             )
                         };
                         ui.label(

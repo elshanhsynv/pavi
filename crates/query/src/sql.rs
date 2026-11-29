@@ -3857,7 +3857,7 @@ mod tests {
         assert!(
             batches
                 .iter()
-                .all(|batch| batch.num_rows() <= parquet_reader::PAGE_ROWS as usize)
+                .all(|batch| batch.num_rows() <= parquet_reader::PAGE_LEN)
         );
     }
 

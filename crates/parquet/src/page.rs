@@ -3,6 +3,9 @@ use arrow_array::RecordBatch;
 use crate::Projection;
 
 pub const PAGE_ROWS: u64 = 4096;
+/// [`PAGE_ROWS`] as a length, for batch sizes and slices.
+pub const PAGE_LEN: usize = 4096;
+const _: () = assert!(PAGE_LEN as u64 == PAGE_ROWS);
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RowWindow {

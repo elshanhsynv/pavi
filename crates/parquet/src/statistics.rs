@@ -114,7 +114,7 @@ fn statistics_summary(statistics: &Statistics, data_type: &DataType) -> ColumnSt
 fn int32_text(value: i32, data_type: &DataType) -> String {
     let array: ArrayRef = match data_type {
         DataType::UInt8 | DataType::UInt16 | DataType::UInt32 => {
-            return (value as u32).to_string();
+            return value.cast_unsigned().to_string();
         }
         DataType::Date32 => Arc::new(Date32Array::from(vec![value])),
         DataType::Time32(TimeUnit::Second) => Arc::new(Time32SecondArray::from(vec![value])),
@@ -135,7 +135,7 @@ fn int32_text(value: i32, data_type: &DataType) -> String {
 /// INT64 statistics: like [`int32_text`], plus timestamps in the column's time zone.
 fn int64_text(value: i64, data_type: &DataType) -> String {
     let array: ArrayRef = match data_type {
-        DataType::UInt64 => return (value as u64).to_string(),
+        DataType::UInt64 => return value.cast_unsigned().to_string(),
         DataType::Date64 => Arc::new(Date64Array::from(vec![value])),
         DataType::Time64(TimeUnit::Microsecond) => {
             Arc::new(Time64MicrosecondArray::from(vec![value]))

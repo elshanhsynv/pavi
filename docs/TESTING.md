@@ -10,7 +10,7 @@ CI runs the same command on Windows and Ubuntu, plus `cargo fmt --check`, `cargo
 
 ## Where tests live
 
-Tests are inline `#[cfg(test)] mod tests` blocks next to the code they test, with one exception: `crates/cli/tests/` holds end-to-end tests that run the built `pavi-cli` program (Cargo gives integration tests its path as `CARGO_BIN_EXE_pavi-cli`). They cover what only the real process shows (exit codes 0, 1 and 2, what reaches stdout and stderr, colour on and off a terminal, a reader that closes the pipe early, real standard input, and files left on disk after `-o`). Put a test there only when it needs the running program; test behaviour inline. That file starts with `#![allow(clippy::unwrap_used)]`, as `allow-unwrap-in-tests` covers only its `#[test]` functions, not its helpers.
+Tests are inline `#[cfg(test)] mod tests` blocks next to the code they test, with one exception: `crates/cli/tests/` holds end-to-end tests that run the built `pavi-cli` program (Cargo gives integration tests its path as `CARGO_BIN_EXE_pavi-cli`). They cover what only the real process shows (exit codes 0, 1 and 2, what reaches stdout and stderr, colour on and off a terminal, a reader that closes the pipe early, real standard input, and files left on disk after `-o`). Put a test there only when it needs the running program; test behaviour inline. That file starts with `#![expect(clippy::unwrap_used)]`, as `allow-unwrap-in-tests` covers only its `#[test]` functions, not its helpers.
 
 | Crate | What to test there |
 |---|---|

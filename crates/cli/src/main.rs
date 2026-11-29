@@ -1790,7 +1790,8 @@ mod tests {
 
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("wide.parquet");
-        let rows = parquet_reader::profile::FILE_PROFILE_DISTINCT_VALUES as i64 + 100;
+        let rows =
+            i64::try_from(parquet_reader::profile::FILE_PROFILE_DISTINCT_VALUES).unwrap() + 100;
         let tags = ListArray::from_iter_primitive::<Int32Type, _, _>(
             (0..rows).map(|row| (row % 2 == 0).then(|| vec![Some(1)])),
         );

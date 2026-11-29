@@ -81,7 +81,7 @@ fn match_count(
 }
 
 fn ui_row_count(rows: u64) -> usize {
-    rows.min(usize::MAX as u64) as usize
+    usize::try_from(rows).unwrap_or(usize::MAX)
 }
 
 struct Dataset {
@@ -542,7 +542,7 @@ impl PaviApp {
         }
         let scanned = self.filtered.as_ref()?.execution.as_ref()?.scanned_rows()?;
         let total = self.dataset.as_ref()?.source.row_count();
-        (total > 0).then(|| (scanned as f64 / total as f64).min(1.0) as f32)
+        (total > 0).then(|| crate::cast::narrow((scanned as f64 / total as f64).min(1.0)))
     }
 
     fn active_task_label(&self) -> Option<&'static str> {
@@ -764,10 +764,13 @@ impl PaviApp {
         for (source, name) in dataset.column_names.iter().enumerate() {
             widths.insert(
                 name.clone(),
-                self.column_layout
-                    .width(source, INITIAL_COLUMN_WIDTH)
-                    .round()
-                    .clamp(MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH) as u16,
+                u16::try_from(crate::cast::count(f64::from(
+                    self.column_layout
+                        .width(source, INITIAL_COLUMN_WIDTH)
+                        .round()
+                        .clamp(MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH),
+                )))
+                .unwrap_or(u16::MAX),
             );
         }
         self.session.save_grid_layout(GridLayoutPreference {
@@ -877,7 +880,7 @@ impl PaviApp {
         let Some(running) = self.running_sql.take() else {
             return;
         };
-        let duration_ms = running.started.elapsed().as_millis().min(u64::MAX as u128) as u64;
+        let duration_ms = u64::try_from(running.started.elapsed().as_millis()).unwrap_or(u64::MAX);
         self.session
             .record_query(&running.text, duration_ms, success, row_count);
         self.persist_session();
@@ -2024,7 +2027,7 @@ impl PaviApp {
             self.request_page(page_index.saturating_add(1));
         }
         let page = self.pages.get(page_index)?;
-        let mut offset = (row - page.window.first_row) as usize;
+        let mut offset = usize::try_from(row - page.window.first_row).ok()?;
         for batch in &page.batches {
             if offset < batch.num_rows() {
                 return Some(format_cell_with_limit(
@@ -2325,7 +2328,7 @@ impl PaviApp {
         let dataset = self.dataset.as_ref()?;
         if let Some(filtered) = &self.filtered {
             let (_, column) = *filtered.display_columns.get(display_column)?;
-            let mut batch_offset = row.checked_sub(filtered.first_result)? as usize;
+            let mut batch_offset = usize::try_from(row.checked_sub(filtered.first_result)?).ok()?;
             for batch in &filtered.batches {
                 if batch_offset < batch.num_rows() {
                     return Some(inspect_cell(
@@ -2345,7 +2348,7 @@ impl PaviApp {
 
         let page_index = self.grid.page_for_row(row)?;
         let page = self.pages.get(page_index)?;
-        let mut batch_offset = (row - page.window.first_row) as usize;
+        let mut batch_offset = usize::try_from(row - page.window.first_row).ok()?;
         for batch in &page.batches {
             if batch_offset < batch.num_rows() {
                 return Some(inspect_cell(
@@ -2367,7 +2370,7 @@ impl PaviApp {
 
     fn filtered_cell_text(&self, row: u64, column: usize) -> Option<String> {
         let filtered = self.filtered.as_ref()?;
-        let mut offset = row as usize;
+        let mut offset = usize::try_from(row).ok()?;
         for batch in &filtered.batches {
             if offset < batch.num_rows() {
                 return Some(format_cell_with_limit(
@@ -2388,7 +2391,7 @@ impl PaviApp {
 
     fn batch_row_at(&self, selected_row: u64) -> Option<(arrow_array::RecordBatch, usize)> {
         if let Some(filtered) = &self.filtered {
-            let mut row = selected_row.checked_sub(filtered.first_result)? as usize;
+            let mut row = usize::try_from(selected_row.checked_sub(filtered.first_result)?).ok()?;
             for batch in &filtered.batches {
                 if row < batch.num_rows() {
                     return Some((batch.clone(), row));
@@ -2398,7 +2401,7 @@ impl PaviApp {
             return None;
         }
         let page = self.pages.get(self.grid.page_for_row(selected_row)?)?;
-        let mut row = (selected_row - page.window.first_row) as usize;
+        let mut row = usize::try_from(selected_row - page.window.first_row).ok()?;
         for batch in &page.batches {
             if row < batch.num_rows() {
                 return Some((batch.clone(), row));

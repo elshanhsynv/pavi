@@ -62,7 +62,7 @@ pub(crate) fn find(
         for (segment, count) in segments.iter().zip(&rows) {
             let offset = row.checked_sub(segment.first_row)?;
             if offset < *count as u64 && column < columns.len() {
-                return Some((before + offset as usize) * columns.len() + column);
+                return Some((before + usize::try_from(offset).ok()?) * columns.len() + column);
             }
             before += count;
         }

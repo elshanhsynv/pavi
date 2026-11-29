@@ -7,7 +7,7 @@ use std::{cell::Cell, env, path::Path, sync::Arc, time::Instant};
 use anyhow::{Context, Result, bail};
 use arrow_array::RecordBatch;
 use parquet_reader::{
-    DataPage, FilterExpr, FilterOp, NullOrder, PAGE_ROWS, PageCacheLimits, ParquetSource,
+    DataPage, FilterExpr, FilterOp, NullOrder, PAGE_LEN, PAGE_ROWS, PageCacheLimits, ParquetSource,
     Projection, SortDirection,
 };
 use pavi_query::{LogicalPlan, QueryEngine};
@@ -108,7 +108,7 @@ fn main() -> Result<()> {
     source.set_cache_limits(PageCacheLimits::default())?;
     let started = Instant::now();
     let mut execution = QueryEngine::new(&runtime).execute(
-        &LogicalPlan::scan(Arc::clone(&source)).limit(PAGE_ROWS as usize),
+        &LogicalPlan::scan(Arc::clone(&source)).limit(PAGE_LEN),
         GenerationId(1),
     )?;
     let query_batch = execution

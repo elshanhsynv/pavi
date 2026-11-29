@@ -417,7 +417,7 @@ impl RangeCache {
             *cached <= start && start + length as u64 <= cached + bytes.len() as u64
         })?;
         let entry = self.ranges.remove(position)?;
-        let offset = (start - entry.0) as usize;
+        let offset = usize::try_from(start - entry.0).ok()?;
         let slice = entry.1.slice(offset..offset + length);
         // Most recently used last.
         self.ranges.push_back(entry);
@@ -483,7 +483,7 @@ impl Read for RangeReader {
             .object
             .read_range(block_start, block_length)
             .map_err(std::io::Error::other)?;
-        let offset = (self.position - block_start) as usize;
+        let offset = usize::try_from(self.position - block_start).map_err(std::io::Error::other)?;
         let length = length.min(block.len() - offset);
         buffer[..length].copy_from_slice(&block[offset..offset + length]);
         self.position += length as u64;
@@ -871,7 +871,8 @@ fn utc_date_time(time: SystemTime) -> (String, String) {
     let seconds = time
         .duration_since(UNIX_EPOCH)
         .map_or(0, |duration| duration.as_secs());
-    let (year, month, day) = civil_from_days((seconds / 86_400) as i64);
+    // u64::MAX / 86_400 fits an i64.
+    let (year, month, day) = civil_from_days(i64::try_from(seconds / 86_400).unwrap_or(i64::MAX));
     let of_day = seconds % 86_400;
     (
         format!("{year:04}{month:02}{day:02}"),
@@ -885,6 +886,11 @@ fn utc_date_time(time: SystemTime) -> (String, String) {
 }
 
 /// Days since 1970-01-01 to a calendar date (Howard Hinnant's algorithm).
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the algorithm keeps the day in 1..=31 and the month in 1..=12"
+)]
 fn civil_from_days(days: i64) -> (i64, u32, u32) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
@@ -914,7 +920,8 @@ fn parse_http_date(text: &str) -> Option<SystemTime> {
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ]
     .iter()
-    .position(|name| name == month)? as i64
+    .position(|name| name == month)
+    .and_then(|index| i64::try_from(index).ok())?
         + 1;
     let year = year.parse::<i64>().ok()?;
     let mut clock = time.split(':').map(|part| part.parse::<i64>().ok());
@@ -1215,7 +1222,7 @@ mod tests {
     fn reads_ranges_and_downloads_from_a_server() {
         let body = (0..=255_u8)
             .cycle()
-            .take(3 * READ_BLOCK_BYTES as usize + 10)
+            .take(3 * usize::try_from(READ_BLOCK_BYTES).unwrap() + 10)
             .collect::<Vec<_>>();
         let base = serve(body.clone(), true);
         let object = RemoteObject::open(&format!("{base}/data.bin")).unwrap();

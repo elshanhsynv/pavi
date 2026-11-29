@@ -447,6 +447,10 @@ fn label_type(data_type: &DataType) -> bool {
     numeric_type(data_type) || matches!(data_type, DataType::Utf8)
 }
 
+#[expect(
+    clippy::cast_lossless,
+    reason = "one macro reads every numeric type as f64; From doesn't cover the 64-bit ones"
+)]
 fn numeric(array: &ArrayRef, row: usize) -> Result<Option<f64>> {
     if array.is_null(row) {
         return Ok(None);
@@ -542,7 +546,7 @@ fn histogram(values: &[f64], bins: usize) -> Vec<HistogramBin> {
     let width = (max - min) / bins as f64;
     let mut counts = vec![0; bins];
     for value in values {
-        let index = (((value - min) / width) as usize).min(bins - 1);
+        let index = crate::cast::index((value - min) / width).min(bins - 1);
         counts[index] += 1;
     }
     counts
@@ -796,8 +800,8 @@ mod tests {
     fn reduces_deterministically_at_the_point_limit() {
         let values = (0..10)
             .map(|value| ChartPoint {
-                x: value as f64,
-                y: value as f64,
+                x: f64::from(value),
+                y: f64::from(value),
             })
             .collect();
         let reduced = reduce(values, 3);
@@ -836,8 +840,12 @@ mod tests {
         let large = RecordBatch::try_new(
             schema,
             vec![
-                Arc::new(Int32Array::from_iter_values(0..rows as i32)),
-                Arc::new(Int32Array::from_iter_values(0..rows as i32)),
+                Arc::new(Int32Array::from_iter_values(
+                    0..i32::try_from(rows).unwrap(),
+                )),
+                Arc::new(Int32Array::from_iter_values(
+                    0..i32::try_from(rows).unwrap(),
+                )),
             ],
         )
         .unwrap();

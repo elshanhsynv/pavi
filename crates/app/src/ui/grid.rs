@@ -145,7 +145,9 @@ impl PaviApp {
                 // Move the window around the target and set the scroll offset
                 // directly, which applies this frame (`scroll_to_row` lands a frame
                 // or two later, after re-centering would already have run).
-                let rows_in_view = ((area.height() - HEADER_HEIGHT) / ROW_HEIGHT).max(1.0) as u64;
+                let rows_in_view = crate::cast::count(f64::from(
+                    ((area.height() - HEADER_HEIGHT) / ROW_HEIGHT).max(1.0),
+                ));
                 let top = row.saturating_sub(rows_in_view / 2);
                 self.scroll_grid_to(top, header_rows);
             } else {
@@ -311,7 +313,8 @@ impl PaviApp {
                 // Keep the exact view: shift the offset by however far the window moved.
                 let shift = (new_base as f64 - base as f64) * f64::from(ROW_HEIGHT);
                 self.grid.window_base = new_base;
-                self.grid_scroll_offset = Some((f64::from(table_offset) - shift) as f32);
+                self.grid_scroll_offset =
+                    Some(crate::cast::narrow(f64::from(table_offset) - shift));
                 ui.ctx().request_repaint();
             }
         }
@@ -643,7 +646,9 @@ impl PaviApp {
     ) -> (egui::Id, Option<egui::Id>) {
         let key = widths
             .iter()
-            .map(|width| width.round() as u32)
+            .map(|width| {
+                u32::try_from(crate::cast::count(f64::from(width.round()))).unwrap_or(u32::MAX)
+            })
             .collect::<Vec<_>>();
         let id = egui::Id::new(("grid_columns", key));
         let previous = self.grid_table_ids[slot].replace(id);
@@ -682,7 +687,9 @@ impl PaviApp {
 
     /// Keeps how many rows the grid shows, less one, for Page Up and Page Down.
     fn note_page_rows(&mut self, height: f32) {
-        let rows = ((height - HEADER_HEIGHT) / ROW_HEIGHT).floor().max(2.0) as u64;
+        let rows = crate::cast::count(f64::from(
+            ((height - HEADER_HEIGHT) / ROW_HEIGHT).floor().max(2.0),
+        ));
         self.grid_page_rows = rows - 1;
     }
 
@@ -947,7 +954,7 @@ impl PaviApp {
             row.saturating_add_signed(row_delta).clamp(first, last_row)
         };
         let target_column = column
-            .saturating_add_signed(column_delta as isize)
+            .saturating_add_signed(crate::state::saturating_isize(column_delta))
             .min(self.grid.columns.saturating_sub(1));
         if self
             .filtered
@@ -1509,8 +1516,8 @@ pub(in crate::app) fn fully_visible(
 ) -> Option<(usize, usize)> {
     // Layout rounding can leave a row a fraction of a pixel out.
     const SLACK: f32 = 0.5;
-    let first = ((offset - SLACK) / ROW_HEIGHT).ceil().max(0.0) as usize;
-    let end = ((offset + height + SLACK) / ROW_HEIGHT).floor().max(0.0) as usize;
+    let first = crate::cast::index(f64::from(((offset - SLACK) / ROW_HEIGHT).ceil()));
+    let end = crate::cast::index(f64::from(((offset + height + SLACK) / ROW_HEIGHT).floor()));
     let first = first.saturating_sub(header_rows);
     let end = end.saturating_sub(header_rows).min(rows);
     (end > first).then(|| (first, end - 1))
@@ -1531,7 +1538,7 @@ pub(in crate::app) fn row_scrollbar(
     let visible = (last.saturating_sub(first) + 1).clamp(1, total.max(1));
     let max_top = total.saturating_sub(visible);
     let track = rect.shrink2(egui::vec2(2.0, 2.0));
-    let thumb_height = (track.height() * (visible as f64 / total.max(1) as f64) as f32)
+    let thumb_height = (track.height() * crate::cast::narrow(visible as f64 / total.max(1) as f64))
         .max(24.0)
         .min(track.height());
     let travel = (track.height() - thumb_height).max(1.0);
@@ -1541,7 +1548,10 @@ pub(in crate::app) fn row_scrollbar(
         first.min(max_top) as f64 / max_top as f64
     };
     let thumb = egui::Rect::from_min_size(
-        egui::pos2(track.left(), track.top() + travel * position as f32),
+        egui::pos2(
+            track.left(),
+            track.top() + travel * crate::cast::narrow(position),
+        ),
         egui::vec2(track.width(), thumb_height),
     );
     let painter = ui.painter_at(rect);
@@ -1566,7 +1576,9 @@ pub(in crate::app) fn row_scrollbar(
     }
     let pointer = response.interact_pointer_pos()?;
     let fraction = ((pointer.y - track.top() - thumb_height / 2.0) / travel).clamp(0.0, 1.0);
-    Some((f64::from(fraction) * max_top as f64).round() as u64)
+    Some(crate::cast::count(
+        (f64::from(fraction) * max_top as f64).round(),
+    ))
 }
 
 /// Width of the row-number gutter: wide enough for the last row number.

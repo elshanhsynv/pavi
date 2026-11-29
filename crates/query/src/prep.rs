@@ -29,6 +29,17 @@ pub const MAX_JOINS: usize = 4;
 /// Progress is kept in millionths.
 const PROGRESS_SCALE: f64 = 1_000_000.0;
 
+/// Progress units for `done` joins finished and `fraction` of the next, out of `joins`.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "clamped to 0..=PROGRESS_SCALE first"
+)]
+fn progress_units(done: usize, fraction: f64, joins: usize) -> u64 {
+    ((done as f64 + fraction) / joins.max(1) as f64 * PROGRESS_SCALE).clamp(0.0, PROGRESS_SCALE)
+        as u64
+}
+
 /// How to build the rows a query reads.
 pub(crate) enum Prep {
     /// Some columns of an open table.
@@ -318,13 +329,9 @@ fn run(prep: &Prep, context: &PrepContext) -> Result<Relation> {
             let left = side(left, left_keys, true)?;
             let right = side(right, right_keys, outputs_right)?;
             let done = context.joins_done.get();
-            let share = |fraction: f64| {
-                (done as f64 + fraction) / context.joins.max(1) as f64 * PROGRESS_SCALE
-            };
+            let share = |fraction: f64| progress_units(done, fraction, context.joins);
             let source = parquet_reader::join::join(&left, &right, *kind, names, &|fraction| {
-                context
-                    .progress
-                    .store(share(fraction) as u64, Ordering::Relaxed);
+                context.progress.store(share(fraction), Ordering::Relaxed);
                 context.cancelled()
             })?;
             context.joins_done.set(done + 1);
@@ -387,7 +394,7 @@ fn compute_table(
         if let Some(scanned) = execution.scanned_rows() {
             let fraction = (scanned as f64 / total as f64).min(1.0);
             context.progress.store(
-                ((done as f64 + fraction) / context.joins.max(1) as f64 * PROGRESS_SCALE) as u64,
+                progress_units(done, fraction, context.joins),
                 Ordering::Relaxed,
             );
         }
@@ -465,7 +472,7 @@ fn window_table(
         &group.names,
         &|fraction| {
             context.progress.store(
-                ((done as f64 + fraction) / context.joins.max(1) as f64 * PROGRESS_SCALE) as u64,
+                progress_units(done, fraction, context.joins),
                 Ordering::Relaxed,
             );
             context.cancelled()
@@ -611,6 +618,10 @@ impl PrepTask {
     }
 
     /// Share of the joins done, from 0 to 1.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a 0-to-1 share needs no more than f32"
+    )]
     pub(crate) fn progress(&self) -> f32 {
         (self.progress.load(Ordering::Relaxed) as f64 / PROGRESS_SCALE).min(1.0) as f32
     }

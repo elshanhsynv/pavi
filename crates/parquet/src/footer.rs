@@ -159,10 +159,14 @@ impl<'a> Reader<'a> {
 
     fn zigzag(&mut self) -> Result<i64, Problem> {
         let raw = self.varint()?;
-        Ok((raw >> 1) as i64 ^ -((raw & 1) as i64))
+        Ok((raw >> 1).cast_signed() ^ -(raw & 1).cast_signed())
     }
 
     /// A Thrift `i32`, truncated like the `parquet` crate's `read_i32`.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "keeps the low 32 bits, as the parquet crate does"
+    )]
     fn i32(&mut self) -> Result<i64, Problem> {
         Ok(i64::from(self.zigzag()? as i32))
     }
@@ -177,6 +181,10 @@ impl<'a> Reader<'a> {
     }
 
     /// Reads the next struct field header: `None` at the stop byte, else `(field id, type)`.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a Thrift field id is an i16; keeps the low 16 bits, as the parquet crate does"
+    )]
     fn field(&mut self, last_id: &mut i64) -> Result<Option<(i64, u8)>, Problem> {
         let header = self.byte()?;
         if header == 0 {
@@ -247,7 +255,10 @@ impl<'a> Reader<'a> {
             match id {
                 SCHEMA_ELEMENT_NUM_CHILDREN => {
                     let claimed = self.i32()?;
-                    if claimed < 0 || claimed as u64 > elements {
+                    if u64::try_from(claimed)
+                        .ok()
+                        .is_none_or(|claimed| claimed > elements)
+                    {
                         return Err(Problem::TooManyChildren { claimed, elements });
                     }
                 }
@@ -411,12 +422,12 @@ mod tests {
     fn schema_with_children(num_children: i64) -> Vec<u8> {
         let mut footer = vec![0x29, 0x2C]; // field 2 (delta 2, list), list<struct> of 2
         footer.push(0x55); // field 5 (delta 5, i32)
-        let mut zigzag = ((num_children << 1) ^ (num_children >> 63)) as u64;
+        let mut zigzag = ((num_children << 1) ^ (num_children >> 63)).cast_unsigned();
         while zigzag >= 0x80 {
-            footer.push((zigzag as u8) | 0x80);
+            footer.push(u8::try_from(zigzag & 0x7F).unwrap() | 0x80);
             zigzag >>= 7;
         }
-        footer.push(zigzag as u8);
+        footer.push(u8::try_from(zigzag).unwrap());
         footer.extend([0x00, 0x00, 0x00]); // end element 1, empty element 2, end FileMetaData
         footer
     }
@@ -465,7 +476,7 @@ mod tests {
         ];
         let mut expected = 0_u64;
         for (index, byte) in bytes.iter().enumerate() {
-            expected |= u64::from(byte & 0x7F).wrapping_shl(7 * index as u32);
+            expected |= u64::from(byte & 0x7F).wrapping_shl(7 * u32::try_from(index).unwrap());
         }
         let mut reader = Reader::new(&bytes);
         assert_eq!(reader.varint(), Ok(expected));
@@ -485,10 +496,12 @@ mod tests {
         .iter()
         .enumerate()
         {
-            raw |= u64::from(byte & 0x7F).wrapping_shl(7 * index as u32);
+            raw |= u64::from(byte & 0x7F).wrapping_shl(7 * u32::try_from(index).unwrap());
         }
-        let zigzag = (raw >> 1) as i64 ^ -((raw & 1) as i64);
-        assert_eq!(sizes.dictionary_values, Some(i64::from(zigzag as i32)));
+        let zigzag = (raw >> 1).cast_signed() ^ -(raw & 1).cast_signed();
+        // Truncated to 32 bits, like the parquet crate's read_i32.
+        let truncated = i32::from_le_bytes(zigzag.to_le_bytes()[..4].try_into().unwrap());
+        assert_eq!(sizes.dictionary_values, Some(i64::from(truncated)));
     }
 
     #[test]

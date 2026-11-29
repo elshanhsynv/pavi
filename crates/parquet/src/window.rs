@@ -838,9 +838,10 @@ impl<'a> WindowState<'a> {
                     .ok_or_else(|| anyhow!("{} needs a column", window.function.sql_name()))?;
                 let mut wanted = spec.partition_by.clone();
                 wanted.push(column);
+                let offset = i64::try_from(offset).context("window offset too large")?;
                 let shift = match window.function {
-                    WindowFunction::Lag(_) => -(offset as i64),
-                    _ => offset as i64,
+                    WindowFunction::Lag(_) => -offset,
+                    _ => offset,
                 };
                 Self::Shifted {
                     lane: Box::new(ShiftedLane::new(

@@ -481,14 +481,14 @@ impl FilteredGrid {
     pub(crate) fn push(&mut self, batch: arrow_array::RecordBatch) {
         // Rows before a jump target are dropped as they arrive.
         let start = self.received_rows();
-        let rows = batch.num_rows() as u64;
+        let rows = batch.num_rows();
         let batch = if start < self.skip_until {
-            let drop = (self.skip_until - start).min(rows);
-            self.first_result = self.first_result.saturating_add(drop);
+            let drop = usize::try_from(self.skip_until - start).map_or(rows, |drop| drop.min(rows));
+            self.first_result = self.first_result.saturating_add(drop as u64);
             if drop == rows {
                 return;
             }
-            batch.slice(drop as usize, (rows - drop) as usize)
+            batch.slice(drop, rows - drop)
         } else {
             batch
         };

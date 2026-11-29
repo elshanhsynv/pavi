@@ -37,6 +37,7 @@ Dependencies point down only: app → query → runtime → parquet_reader.
 - **Bound every buffer** that grows with the file: a named constant cap plus a clear error. Update `docs/PERFORMANCE.md` when you add or change one.
 - **Tag background results with a `GenerationId`** and drop stale ones. Long scans check cancellation every batch.
 - **No `unsafe`, `unwrap`, `expect`, `panic!`, `todo!` or `dbg!` outside tests.** The lints enforce this; use `anyhow::Result` with `.context(...)` instead.
+- **No `as` that can truncate, wrap or drop a sign.** The lints enforce this too: use `try_from` (or `cast_signed`/`cast_unsigned` to reinterpret bits); float → integer and f64 → f32 for the screen go through `crates/app/src/cast.rs`, or `parquet_reader::value::whole_i64` for data.
 - **No async runtime** (tokio is banned in `deny.toml`). No new dependency without saying why in the PR.
 - **One source of truth:** value → text only in `parquet_reader::value`; type support only in `parquet_reader::types`; colors only in `ui/theme.rs`; spacing only via `ui/spacing.rs`.
 - **Writes are atomic** (temp file + rename).

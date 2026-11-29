@@ -483,6 +483,10 @@ fn temporal_key(array: &dyn Array, row: usize) -> Result<Option<i64>> {
     })
 }
 
+#[expect(
+    clippy::cast_lossless,
+    reason = "one macro reads every numeric type as f64; From doesn't cover the 64-bit ones"
+)]
 fn numeric(array: &dyn Array, row: usize) -> Result<Option<f64>> {
     if array.is_null(row) {
         return Ok(None);
@@ -661,7 +665,7 @@ mod tests {
 
     #[test]
     fn whole_file_profiles_cap_distinct_counts_instead_of_failing() {
-        let values = (FILE_PROFILE_DISTINCT_VALUES + 500) as i32;
+        let values = i32::try_from(FILE_PROFILE_DISTINCT_VALUES + 500).unwrap();
         let schema = Arc::new(Schema::new(vec![Field::new(
             "number",
             DataType::Int32,
