@@ -2209,7 +2209,7 @@ fn parse_on(condition: &Expr, on: &mut Vec<(SqlColumn, SqlColumn)>) -> Result<()
 
 /// The SELECT list, and the `AS` name of each item. `SELECT DISTINCT` and
 /// `GROUP BY` without aggregates list each distinct combination once.
-#[allow(clippy::type_complexity)]
+#[expect(clippy::type_complexity)]
 fn parse_projection(
     items: &[SelectItem],
     group_by: &GroupByExpr,

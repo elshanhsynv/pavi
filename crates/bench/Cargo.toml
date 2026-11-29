@@ -1,7 +1,8 @@
 [package]
 name = "pavi_bench"
 version.workspace = true
-edition = "2024"
+edition.workspace = true
+rust-version.workspace = true
 publish = false
 
 [[bin]]
@@ -11,9 +12,9 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 arrow-array.workspace = true
-parquet_reader = { path = "../parquet" }
-pavi_query = { path = "../query" }
-pavi_runtime = { path = "../runtime" }
+parquet_reader.workspace = true
+pavi_query.workspace = true
+pavi_runtime.workspace = true
 
 [lints]
 workspace = true

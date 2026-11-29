@@ -1,12 +1,13 @@
 [package]
 name = "pavi"
 version.workspace = true
-edition = "2024"
+edition.workspace = true
+rust-version.workspace = true
 publish = false
 
 [dependencies]
 anyhow.workspace = true
-chrono = { version = "0.4", default-features = false, features = ["std"] }
+chrono = { workspace = true, features = ["std"] }
 arrow-array.workspace = true
 arrow-ipc.workspace = true
 arrow-schema.workspace = true
@@ -17,16 +18,16 @@ rfd.workspace = true
 png = "0.18"
 serde.workspace = true
 serde_json.workspace = true
-parquet_reader = { path = "../parquet" }
-pavi_runtime = { path = "../runtime" }
-pavi_query = { path = "../query" }
+parquet_reader.workspace = true
+pavi_runtime.workspace = true
+pavi_query.workspace = true
 parquet.workspace = true
 # The log file's facade; already in the tree through eframe, whose warnings
 # (graphics, window) then land in the same log.
 log = "0.4"
 
 [dev-dependencies]
-tempfile = "3"
+tempfile.workspace = true
 
 [lints]
 workspace = true

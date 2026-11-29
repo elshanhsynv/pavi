@@ -13,9 +13,18 @@ members = [
 [workspace.package]
 # One version for the whole app; release tags are v<version> (docs/RELEASING.md).
 version = "0.8.1"
+edition = "2024"
+# The pinned toolchain (rust-toolchain.toml); the only version PAVI is built and tested with.
+rust-version = "1.99"
 
 [workspace.dependencies]
+# The workspace's own crates; dependencies point down only (AGENTS.md).
+parquet_reader = { path = "crates/parquet" }
+pavi_runtime = { path = "crates/runtime" }
+pavi_query = { path = "crates/query" }
 anyhow = "1"
+# No default features: the time comes from the standard library; crates add what they use.
+chrono = { version = "0.4", default-features = false }
 clap = { version = "4", features = ["derive"] }
 arrow-arith = "60"
 arrow-array = { version = "60", features = ["chrono-tz"] }
@@ -41,6 +50,8 @@ rfd = "0.15"
 sqlparser = "0.62"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Test fixtures (dev-dependency only).
+tempfile = "3"
 
 # Shared lint policy. Every crate opts in with `[lints] workspace = true`.
 # clippy.toml allows unwrap/expect/panic inside tests.

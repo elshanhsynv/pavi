@@ -1,7 +1,8 @@
 [package]
 name = "pavi_query"
 version.workspace = true
-edition = "2024"
+edition.workspace = true
+rust-version.workspace = true
 publish = false
 
 [dependencies]
@@ -19,14 +20,14 @@ arrow-select.workspace = true
 # Already in the tree through arrow-array: calendar arithmetic for DATE_TRUNC,
 # DATE_DIFF and INTERVAL (ADR 0023). No default features: the time comes
 # from the standard library.
-chrono = { version = "0.4", default-features = false }
-parquet_reader = { path = "../parquet" }
-pavi_runtime = { path = "../runtime" }
+chrono.workspace = true
+parquet_reader.workspace = true
+pavi_runtime.workspace = true
 sqlparser.workspace = true
 
 [dev-dependencies]
 parquet.workspace = true
-tempfile = "3"
+tempfile.workspace = true
 
 [lints]
 workspace = true

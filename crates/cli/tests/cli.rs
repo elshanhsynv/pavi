@@ -6,7 +6,7 @@
 
 // This whole file is test code, helpers included; clippy.toml's
 // allow-unwrap-in-tests only covers `#[test]` functions here.
-#![allow(clippy::unwrap_used)]
+#![expect(clippy::unwrap_used)]
 
 use std::fs::File;
 use std::io::{Read, Write};

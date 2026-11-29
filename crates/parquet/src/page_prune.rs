@@ -298,7 +298,7 @@ mod tests {
     use super::*;
 
     #[test]
-    #[allow(clippy::single_range_in_vec_init)]
+    #[expect(clippy::single_range_in_vec_init)]
     fn combines_row_ranges() {
         assert_eq!(intersect(&[0..10, 20..30], &[5..25]), [5..10, 20..25]);
         assert_eq!(intersect(&[0..10], &[10..20]), Vec::<Range<usize>>::new());
