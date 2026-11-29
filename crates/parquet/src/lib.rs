@@ -43,7 +43,7 @@ pub use join::{
     MAX_PREPARED_BYTES, TempTableWriter,
 };
 pub use metadata::{ColumnInfo, ColumnStatistics, DatasetMetadata, RowGroupInfo};
-pub use page::{DataPage, PAGE_ROWS, PageKey, RowWindow};
+pub use page::{DataPage, PAGE_LEN, PAGE_ROWS, PageKey, RowWindow};
 pub use projection::Projection;
 pub use remote::{
     INTERRUPT_POLL, MAX_DOWNLOAD_BYTES, REMOTE_CACHE_BYTES, display_path, interruptible, is_remote,

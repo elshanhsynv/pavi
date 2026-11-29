@@ -115,7 +115,8 @@ fn rows_line(label: &str, done: u64, total: u64) -> String {
     let percent = if total == 0 {
         100
     } else {
-        (u128::from(done) * 100 / u128::from(total)) as u64
+        // done <= total, so at most 100.
+        u64::try_from(u128::from(done) * 100 / u128::from(total)).unwrap_or(100)
     };
     format!(
         "{label}: {} of {} rows ({percent}%)",

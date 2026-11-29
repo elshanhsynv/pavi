@@ -162,7 +162,9 @@ fn write_rows(path: &std::path::Path, rows: usize) {
             &arrow_array::RecordBatch::try_new(
                 schema,
                 vec![
-                    Arc::new(Int32Array::from_iter_values(0..rows as i32)),
+                    Arc::new(Int32Array::from_iter_values(
+                        0..i32::try_from(rows).unwrap(),
+                    )),
                     Arc::new(StringArray::from_iter_values(
                         (0..rows).map(|row| if row % 2 == 0 { "alpha" } else { "beta" }),
                     )),
@@ -373,7 +375,7 @@ fn distinguishes_zero_matches_and_execution_errors() {
 
 #[test]
 fn streams_multiple_pages_with_a_bounded_result_window() {
-    let rows = (parquet_reader::PAGE_ROWS * 9 + 1) as usize;
+    let rows = parquet_reader::PAGE_LEN * 9 + 1;
     let (_directory, source, path) = source(rows);
     let mut app = make_app(source, path);
     app.filter_input = "id >= 0".to_string();
@@ -418,7 +420,7 @@ fn send_grid_key(app: &mut PaviApp, key: egui::Key, shift: bool) {
 
 #[test]
 fn keyboard_and_shift_selection_work_after_the_result_window_slides() {
-    let rows = (parquet_reader::PAGE_ROWS * 20) as usize;
+    let rows = parquet_reader::PAGE_LEN * 20;
     let (_directory, source, path) = source(rows);
     let mut app = make_app(source, path);
     app.filter_input = "id >= 0".to_string();
@@ -512,7 +514,7 @@ fn records_the_opened_path_even_if_the_path_box_changes() {
 
 #[test]
 fn cancels_pending_page_reads_that_scrolled_out_of_view() {
-    let rows = (parquet_reader::PAGE_ROWS * 20) as usize;
+    let rows = parquet_reader::PAGE_LEN * 20;
     let (_directory, source, path) = source(rows);
     let mut app = make_app(source, path);
     for page in 0..10 {
@@ -939,7 +941,7 @@ fn restores_session_without_restoring_transient_work() {
 
 #[test]
 fn rejects_stale_sql_results_and_keeps_sql_batches_bounded() {
-    let rows = (parquet_reader::PAGE_ROWS * 9 + 1) as usize;
+    let rows = parquet_reader::PAGE_LEN * 9 + 1;
     let (_directory, source, path) = source(rows);
     let mut app = make_app(source, path);
     app.sql_input = "SELECT id FROM dataset".to_string();
@@ -2213,7 +2215,7 @@ fn chart_surfaces_runtime_read_failures() {
 
 #[test]
 fn chart_sampling_stops_at_the_configured_bounded_input_window() {
-    let rows = MAX_INPUT_ROWS + parquet_reader::PAGE_ROWS as usize;
+    let rows = MAX_INPUT_ROWS + parquet_reader::PAGE_LEN;
     let (_directory, source, path) = source(rows);
     let mut app = make_app(source, path);
     app.chart.config = ChartConfig {
@@ -2934,7 +2936,7 @@ fn redraws_soon_only_while_rows_are_about_to_land() {
 fn jumps_anywhere_in_filter_sql_and_sort_results() {
     // 100 row groups of 1,000 rows; every odd id is "beta".
     let rows = 100_000_u64;
-    let (_directory, source, path) = source(rows as usize);
+    let (_directory, source, path) = source(usize::try_from(rows).unwrap());
     let mut app = make_app(source, path);
     let id_at = |app: &PaviApp, row: u64| {
         let first = app.filtered.as_ref().unwrap().first_result;
@@ -3166,7 +3168,7 @@ fn frame_time_while_scrolling() {
             false,
         ));
         columns.push(Arc::new(Int32Array::from_iter_values(
-            (0..ROWS as i32).map(|row| row.wrapping_mul(column + 7)),
+            (0..i32::try_from(ROWS).unwrap()).map(|row| row.wrapping_mul(column + 7)),
         )));
         fields.push(Field::new(format!("text_{column}"), DataType::Utf8, false));
         columns.push(Arc::new(StringArray::from_iter_values(
@@ -3214,7 +3216,7 @@ fn frame_time_while_scrolling() {
     // The first frames lay out fonts and the panels once.
     let mut steady = times.split_off(30);
     steady.sort_by(f64::total_cmp);
-    let at = |share: f64| steady[((steady.len() - 1) as f64 * share) as usize];
+    let at = |share: f64| steady[crate::cast::index((steady.len() - 1) as f64 * share)];
     println!(
         "frame_time_ms p50 {:.2} p95 {:.2} max {:.2} over {} frames, scrolled to row {scrolled}",
         at(0.5),

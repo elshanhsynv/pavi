@@ -702,6 +702,16 @@ fn worker_loop(receiver: Arc<Mutex<Receiver<Request>>>, shutdown: Arc<AtomicBool
 /// An open's progress is kept as millionths of the work.
 pub(crate) const OPEN_PROGRESS_SCALE: f64 = 1_000_000.0;
 
+/// `done` (0 to 1) of an open in progress units.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "clamped to 0..=OPEN_PROGRESS_SCALE first"
+)]
+fn open_progress_units(done: f64) -> u64 {
+    (done.clamp(0.0, 1.0) * OPEN_PROGRESS_SCALE) as u64
+}
+
 fn execute_open(request: OpenRequest, shutdown: &AtomicBool) {
     let outcome = if shutdown.load(Ordering::Acquire) || request.cancellation.is_cancelled() {
         OpenOutcome::Cancelled
@@ -710,9 +720,7 @@ fn execute_open(request: OpenRequest, shutdown: &AtomicBool) {
         // A folder is opened file by file and a CSV, JSON or Arrow file is read
         // batch by batch; both report how far they are and stop when cancelled.
         let checkpoint = |done: f64| {
-            request
-                .progress
-                .set_scanned_rows((done.clamp(0.0, 1.0) * OPEN_PROGRESS_SCALE) as u64);
+            request.progress.set_scanned_rows(open_progress_units(done));
             cancelled()
         };
         match guarded(|| {

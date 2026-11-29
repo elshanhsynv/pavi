@@ -51,7 +51,8 @@ pub fn spinner(ui: &mut egui::Ui, size: Option<f32>) -> Response {
             .map(|index| {
                 let angle = egui::emath::lerp(start..=end, index as f64 / POINTS as f64);
                 let (sin, cos) = angle.sin_cos();
-                rect.center() + radius * egui::vec2(cos as f32, sin as f32)
+                rect.center()
+                    + radius * egui::vec2(crate::cast::narrow(cos), crate::cast::narrow(sin))
             })
             .collect::<Vec<_>>();
         ui.painter().add(egui::Shape::line(

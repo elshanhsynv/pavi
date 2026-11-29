@@ -33,7 +33,7 @@ use parquet::{
     file::properties::{EnabledStatistics, WriterProperties},
 };
 
-use crate::{Cancelled, NullOrder, SortDirection, SortSpec, page::PAGE_ROWS};
+use crate::{Cancelled, NullOrder, SortDirection, SortSpec, page::PAGE_LEN};
 
 /// Most temporary disk space one sort may use.
 pub const MAX_SPILL_BYTES: u64 = 32 * 1024 * 1024 * 1024;
@@ -366,7 +366,7 @@ impl RunWriter {
             .set_compression(Compression::UNCOMPRESSED)
             .set_dictionary_enabled(false)
             .set_statistics_enabled(EnabledStatistics::None)
-            .set_max_row_group_row_count(Some(64 * PAGE_ROWS as usize))
+            .set_max_row_group_row_count(Some(64 * PAGE_LEN))
             .build();
         Ok((path, ArrowWriter::try_new(file, schema, Some(properties))?))
     }
@@ -501,7 +501,7 @@ impl Merger {
                 let file = File::open(&run.path)
                     .with_context(|| format!("open sort spill file {}", run.path.display()))?;
                 let reader = ParquetRecordBatchReaderBuilder::try_new(file)?
-                    .with_batch_size(PAGE_ROWS as usize)
+                    .with_batch_size(PAGE_LEN)
                     .build()?;
                 Ok(Cursor {
                     reader,
@@ -675,7 +675,7 @@ impl SortMerge {
         match self.merger.round()? {
             Some(merged) => {
                 let projected = merged.project(&self.output_positions)?;
-                let page = PAGE_ROWS as usize;
+                let page = PAGE_LEN;
                 for first in (0..projected.num_rows()).step_by(page) {
                     self.pending.push_back(
                         projected.slice(first, (projected.num_rows() - first).min(page)),
@@ -759,11 +759,7 @@ mod tests {
         let mut merged = Vec::new();
         loop {
             let (batches, finished) = merge.next_rows(3_000, &|| false).unwrap();
-            assert!(
-                batches
-                    .iter()
-                    .all(|batch| batch.num_rows() <= PAGE_ROWS as usize)
-            );
+            assert!(batches.iter().all(|batch| batch.num_rows() <= PAGE_LEN));
             merged.extend(batches);
             if finished {
                 break;
@@ -834,12 +830,12 @@ mod tests {
                 (
                     "__pavi_sequence",
                     Arc::new(UInt64Array::from_iter_values(
-                        sequence..sequence + rows as u64,
+                        sequence..sequence + u64::try_from(rows).unwrap(),
                     )),
                 ),
             ])
             .unwrap();
-            sequence += rows as u64;
+            sequence += u64::try_from(rows).unwrap();
             all.push(run_batch.clone());
             writer
                 .write(&keys.sort(&[run_batch], None).unwrap())
@@ -850,7 +846,7 @@ mod tests {
             .unwrap();
         let mut merged = Vec::new();
         loop {
-            let (batches, finished) = merge.next_rows(PAGE_ROWS as usize, &|| false).unwrap();
+            let (batches, finished) = merge.next_rows(PAGE_LEN, &|| false).unwrap();
             merged.extend(batches);
             if finished {
                 break;
@@ -914,7 +910,7 @@ mod tests {
             (30_000, 0),
         ] {
             let (out, skipped, done, rest) = merged(None, skip, first_read);
-            let start = out.len() + skipped as usize;
+            let start = out.len() + usize::try_from(skipped).unwrap();
             assert_eq!(skipped, skip.min(27_000 - out.len() as u64), "skip {skip}");
             assert_eq!(rest, all[start..], "skip {skip} after {first_read}");
             assert_eq!(done, start == 27_000);

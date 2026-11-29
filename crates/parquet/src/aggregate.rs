@@ -50,6 +50,11 @@ impl AggregateFunction {
     }
 
     /// The quantile at `fraction` (0 to 1, kept to millionths).
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the fraction is checked to 0..=1, so millionths fit a u32"
+    )]
     pub fn quantile(fraction: f64) -> Result<Self> {
         if !(0.0..=1.0).contains(&fraction) {
             bail!("a quantile is a fraction from 0 to 1, not {fraction}");

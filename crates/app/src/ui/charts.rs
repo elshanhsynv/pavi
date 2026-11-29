@@ -672,12 +672,12 @@ struct Scale {
 
 impl Scale {
     fn x(&self, value: f64) -> f32 {
-        let t = ((value - self.x.0) / (self.x.1 - self.x.0)) as f32;
+        let t = crate::cast::narrow((value - self.x.0) / (self.x.1 - self.x.0));
         egui::lerp(self.plot.left()..=self.plot.right(), t)
     }
 
     fn y(&self, value: f64) -> f32 {
-        let t = ((value - self.y.0) / (self.y.1 - self.y.0)) as f32;
+        let t = crate::cast::narrow((value - self.y.0) / (self.y.1 - self.y.0));
         egui::lerp(self.plot.bottom()..=self.plot.top(), t)
     }
 }
@@ -833,7 +833,7 @@ pub(in crate::app) fn paint_chart(
                 .max()
                 .unwrap_or(1) as f32
                 * CHAR_WIDTH;
-            let every = ((widest + 8.0) / group).ceil().max(1.0) as usize;
+            let every = crate::cast::index(f64::from(((widest + 8.0) / group).ceil().max(1.0)));
             for (index, label) in labels.iter().enumerate() {
                 let left = plot.left() + index as f32 * group + group * 0.1;
                 for (number, (name, values)) in series.iter().enumerate() {
@@ -935,7 +935,8 @@ fn axes(
     if let Some(format) = x_axis {
         let whole = matches!(format, AxisFormat::Temporal(arrow_schema::DataType::Date32));
         let label_width = format.label(scale.x.1, 1.0).chars().count() as f32 * CHAR_WIDTH;
-        let count = ((plot.width() / (label_width + 24.0)).floor() as usize).clamp(2, TICKS + 2);
+        let count = crate::cast::index(f64::from((plot.width() / (label_width + 24.0)).floor()))
+            .clamp(2, TICKS + 2);
         let (x_ticks, x_step) = nice_ticks(scale.x.0, scale.x.1, count, whole);
         for tick in x_ticks {
             let x = scale.x(tick);

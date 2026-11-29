@@ -653,7 +653,7 @@ fn sql_type(data_type: &ast::DataType) -> Result<DataType> {
                 .context("a DECIMAL's precision is 1 to 38")?;
             let scale = i8::try_from(scale)
                 .ok()
-                .filter(|scale| *scale >= 0 && (*scale as u8) <= precision)
+                .filter(|scale| u8::try_from(*scale).is_ok_and(|scale| scale <= precision))
                 .context("a DECIMAL's scale is 0 to its precision")?;
             DataType::Decimal128(precision, scale)
         }
@@ -1239,7 +1239,7 @@ fn call_function(
         Function::Length => Arc::new(
             as_string(first)?
                 .iter()
-                .map(|value| value.map(|text| text.chars().count() as i64))
+                .map(|value| value.and_then(|text| i64::try_from(text.chars().count()).ok()))
                 .collect::<Int64Array>(),
         ),
         Function::Substr => {
@@ -1302,7 +1302,8 @@ fn call_function(
                 Some(Expr::Literal(Literal::Int(digits))) => *digits,
                 _ => 0,
             }
-            .clamp(-18, 18) as i32;
+            .clamp(-18, 18);
+            let digits = i32::try_from(digits).unwrap_or(0);
             let value = to_type(first, result)?;
             match result {
                 DataType::Int64 if digits >= 0 => value,
@@ -1312,7 +1313,11 @@ fn call_function(
                         as_int64(&value)?
                             .iter()
                             .map(|value| {
-                                value.map(|value| ((value as f64 / step).round() * step) as i64)
+                                value.and_then(|value| {
+                                    parquet_reader::value::whole_i64(
+                                        (value as f64 / step).round() * step,
+                                    )
+                                })
                             })
                             .collect::<Int64Array>(),
                     )

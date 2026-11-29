@@ -358,7 +358,9 @@ mod tests {
                 &RecordBatch::try_new(
                     schema,
                     vec![
-                        Arc::new(Int32Array::from_iter((0..rows).map(|row| Some(row as i32)))),
+                        Arc::new(Int32Array::from_iter(
+                            (0..rows).map(|row| Some(i32::try_from(row).unwrap())),
+                        )),
                         Arc::new(StringArray::from(values)),
                     ],
                 )

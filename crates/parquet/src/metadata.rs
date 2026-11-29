@@ -120,7 +120,9 @@ impl DatasetMetadata {
         Ok(if first_row == self.row_count {
             0
         } else {
-            (self.row_count - first_row).min(row_count as u64) as usize
+            // At most `row_count`, so it fits.
+            usize::try_from(self.row_count - first_row)
+                .map_or(row_count, |left| left.min(row_count))
         })
     }
 }

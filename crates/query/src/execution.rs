@@ -10,7 +10,7 @@ use std::{
 use anyhow::{Context, Result, bail};
 use arrow_array::RecordBatch;
 use arrow_schema::SchemaRef;
-use parquet_reader::{FilteredWindow, GroupBudget, PAGE_ROWS, ScanCursor, SortBudget, SortMerge};
+use parquet_reader::{FilteredWindow, GroupBudget, PAGE_LEN, ScanCursor, SortBudget, SortMerge};
 use pavi_runtime::{
     CancellationToken, GenerationId, PageOutcome, PageTask, Runtime, RuntimeHandle, SortedRead,
     SubmitError, TaskId,
@@ -902,10 +902,7 @@ impl Running {
         if self.finished || self.pending.is_some() {
             return Ok(());
         }
-        let row_count = self
-            .remaining
-            .unwrap_or(PAGE_ROWS as usize)
-            .min(PAGE_ROWS as usize);
+        let row_count = self.remaining.unwrap_or(PAGE_LEN).min(PAGE_LEN);
         if row_count == 0 {
             self.finished = true;
             return Ok(());
@@ -1049,7 +1046,9 @@ mod tests {
     use super::*;
     use crate::{AggregateExpr, Filter, GroupBudget, NullOrder, SortBudget, SortDirection};
 
-    const ROWS: i32 = PAGE_ROWS as i32 + 10;
+    /// One page plus ten rows.
+    const ROWS: i32 = 4_106;
+    const _: () = assert!(PAGE_LEN + 10 == 4_106);
 
     fn source() -> (TempDir, Arc<ParquetSource>, std::path::PathBuf) {
         let dir = TempDir::new().unwrap();
@@ -1216,7 +1215,7 @@ mod tests {
 
         assert_eq!(execution.scheduled_reads(), 1);
         let batch = execution.next_batch().unwrap().unwrap();
-        assert_eq!(batch.batch.num_rows(), PAGE_ROWS as usize);
+        assert_eq!(batch.batch.num_rows(), PAGE_LEN);
         assert_eq!(batch.batch.num_columns(), 3);
     }
 
@@ -1374,7 +1373,7 @@ mod tests {
         // With a long timeout every call returns a batch or the end: none comes
         // back empty-handed, as a poll would while the read is in flight.
         assert!(
-            calls <= expected.len().div_ceil(PAGE_ROWS as usize) + 2,
+            calls <= expected.len().div_ceil(PAGE_LEN) + 2,
             "{calls} calls"
         );
 
@@ -1504,10 +1503,10 @@ mod tests {
             .unwrap();
         let mut rows = 0;
         while let Some(batch) = execution.next_batch().unwrap() {
-            assert!(batch.batch.num_rows() <= PAGE_ROWS as usize);
+            assert!(batch.batch.num_rows() <= PAGE_LEN);
             rows += batch.batch.num_rows();
         }
-        assert_eq!(rows, ROWS as usize);
+        assert_eq!(rows, usize::try_from(ROWS).unwrap());
         assert_eq!(execution.scheduled_reads(), 2);
     }
 
@@ -1531,7 +1530,7 @@ mod tests {
                 .iter()
                 .map(|(_, batch)| batch.num_rows())
                 .sum::<usize>()
-                <= PAGE_ROWS as usize
+                <= PAGE_LEN
         );
     }
 
@@ -2032,10 +2031,13 @@ mod tests {
             .downcast_ref::<Int64Array>()
             .map(|values| values.values().to_vec())
             .or_else(|| {
-                column
-                    .as_any()
-                    .downcast_ref::<UInt64Array>()
-                    .map(|values| values.values().iter().map(|value| *value as i64).collect())
+                column.as_any().downcast_ref::<UInt64Array>().map(|values| {
+                    values
+                        .values()
+                        .iter()
+                        .map(|value| i64::try_from(*value).unwrap())
+                        .collect()
+                })
             })
             .unwrap()
     }
@@ -2124,7 +2126,7 @@ mod tests {
                 assert_eq!(skipped, expected_skip, "{name}: skip {skip} after {before}");
                 assert_eq!(
                     rest,
-                    all[before + expected_skip as usize..],
+                    all[before + usize::try_from(expected_skip).unwrap()..],
                     "{name}: rows after skipping {skip} from {before}"
                 );
             }
@@ -2271,12 +2273,12 @@ mod tests {
         let mut execution = engine.execute(&plan, GenerationId(13)).unwrap();
         let mut seen = Vec::new();
         while let Some(batch) = execution.next_batch().unwrap() {
-            assert!(batch.batch.num_rows() <= PAGE_ROWS as usize);
+            assert!(batch.batch.num_rows() <= PAGE_LEN);
             seen.extend(ids(&batch.batch));
         }
         assert_eq!(seen.len() as u64, rows, "every row comes back");
         // `enabled` true first, then false; within each, id descending.
-        let mut expected = (0..rows as i32).collect::<Vec<_>>();
+        let mut expected = (0..i32::try_from(rows).unwrap()).collect::<Vec<_>>();
         expected.sort_by_key(|id| (std::cmp::Reverse(id % 2 == 0), std::cmp::Reverse(*id)));
         assert_eq!(seen, expected);
         assert!(

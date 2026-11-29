@@ -6,7 +6,7 @@
 
 use std::io::Write;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use arrow_array::{Array, RecordBatch, cast::AsArray};
 use arrow_schema::{DataType, SchemaRef};
 use parquet::arrow::ArrowWriter;
@@ -333,7 +333,10 @@ impl<W: Write + Send> XlsxWriter<W> {
         let mut text = String::new();
         // The constant-memory sheet takes cells row by row, left to right.
         for offset in 0..batch.num_rows() {
-            let row = self.row + offset as u32;
+            let row = u32::try_from(offset)
+                .ok()
+                .and_then(|offset| self.row.checked_add(offset))
+                .context("sheet row beyond the workbook's limit")?;
             for (index, (array, kind, values, texts)) in prepared.iter().enumerate() {
                 if array.is_null(offset) {
                     continue;

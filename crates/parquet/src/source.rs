@@ -41,7 +41,7 @@ use crate::{
     },
     filter::FilterExpr,
     metadata::ColumnStatistics,
-    page::PAGE_ROWS,
+    page::PAGE_LEN,
     page_prune,
     remote::{self, RemoteObject, RemoteReader, redact},
     sort::validate_sort_keys,
@@ -410,7 +410,7 @@ impl FindPass {
 
 /// Rows [`ParquetSource::find_text`] reads at a time; it checks for
 /// cancellation between them.
-pub const FIND_WINDOW_ROWS: usize = 4 * PAGE_ROWS as usize;
+pub const FIND_WINDOW_ROWS: usize = 4 * PAGE_LEN;
 
 /// Remote downloads go in `<temp>/pavi-download-<pid>-<n>/`.
 const DOWNLOAD_PREFIX: &str = "pavi-download-";
@@ -713,7 +713,7 @@ impl ParquetSource {
             let first_row_group = row_group_counts.len();
             let mut partition_stats = Vec::with_capacity(metadata.num_row_groups());
             for local in 0..metadata.num_row_groups() {
-                let rows = metadata.row_group(local).num_rows().max(0) as u64;
+                let rows = u64::try_from(metadata.row_group(local).num_rows()).unwrap_or(0);
                 row_group_counts.push(rows);
                 row_group_files.push((index, local));
                 partition_stats.push(
@@ -744,17 +744,18 @@ impl ParquetSource {
                 };
                 statistics[column].extend(column_statistics.unwrap_or_else(|| {
                     (0..metadata.num_row_groups())
-                            .map(|local| {
-                                Some(ColumnStatistics {
-                                    min: None,
-                                    max: None,
-                                    null_count: Some(
-                                        metadata.row_group(local).num_rows().max(0) as u64
-                                    ),
-                                    distinct_count: Some(0),
-                                })
+                        .map(|local| {
+                            Some(ColumnStatistics {
+                                min: None,
+                                max: None,
+                                null_count: Some(
+                                    u64::try_from(metadata.row_group(local).num_rows())
+                                        .unwrap_or(0),
+                                ),
+                                distinct_count: Some(0),
                             })
-                            .collect()
+                        })
+                        .collect()
                 }));
             }
             // Statistics, page indexes and bloom filters prune only a column
@@ -1264,7 +1265,8 @@ impl ParquetSource {
                     skip_matches -= matches as u64;
                     continue;
                 }
-                let first = skip_matches as usize;
+                // Below `matches` (checked above), so it fits a usize.
+                let first = usize::try_from(skip_matches).context("skip past a batch")?;
                 skip_matches = 0;
                 let take = remaining.min(matches - first);
                 let filtered = filter_record_batch(&batch, &mask)?;
@@ -1563,12 +1565,9 @@ impl ParquetSource {
                 let sorted = order.sort(&retained, top)?.project(&output_positions)?;
                 Ok(SortOutput::InMemory(
                     (0..sorted.num_rows())
-                        .step_by(PAGE_ROWS as usize)
+                        .step_by(PAGE_LEN)
                         .map(|first_row| {
-                            sorted.slice(
-                                first_row,
-                                (sorted.num_rows() - first_row).min(PAGE_ROWS as usize),
-                            )
+                            sorted.slice(first_row, (sorted.num_rows() - first_row).min(PAGE_LEN))
                         })
                         .collect(),
                 ))
@@ -2535,6 +2534,11 @@ impl Scalar {
 /// The continuous quantile at `fraction` of `values`: sorts them, then
 /// interpolates between the two values either side of the position
 /// `fraction * (n - 1)`. `None` for no values.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the position is finite and within 0..=last"
+)]
 fn quantile(values: &[f64], fraction: f64) -> Option<f64> {
     let mut sorted = values.to_vec();
     sorted.sort_unstable_by(f64::total_cmp);
@@ -3269,27 +3273,27 @@ pub(crate) fn scalar_at(array: &dyn Array, row: usize, data_type: &DataType) -> 
                 .context("read boolean aggregate value")?
                 .value(row),
         )),
-        DataType::Int8 => Ok(Scalar::I64(
+        DataType::Int8 => Ok(Scalar::I64(i64::from(
             array
                 .as_any()
                 .downcast_ref::<Int8Array>()
                 .context("read int8 aggregate value")?
-                .value(row) as i64,
-        )),
-        DataType::Int16 => Ok(Scalar::I64(
+                .value(row),
+        ))),
+        DataType::Int16 => Ok(Scalar::I64(i64::from(
             array
                 .as_any()
                 .downcast_ref::<Int16Array>()
                 .context("read int16 aggregate value")?
-                .value(row) as i64,
-        )),
-        DataType::Int32 => Ok(Scalar::I64(
+                .value(row),
+        ))),
+        DataType::Int32 => Ok(Scalar::I64(i64::from(
             array
                 .as_any()
                 .downcast_ref::<Int32Array>()
                 .context("read int32 aggregate value")?
-                .value(row) as i64,
-        )),
+                .value(row),
+        ))),
         DataType::Int64 => Ok(Scalar::I64(
             array
                 .as_any()
@@ -3297,27 +3301,27 @@ pub(crate) fn scalar_at(array: &dyn Array, row: usize, data_type: &DataType) -> 
                 .context("read int64 aggregate value")?
                 .value(row),
         )),
-        DataType::UInt8 => Ok(Scalar::U64(
+        DataType::UInt8 => Ok(Scalar::U64(u64::from(
             array
                 .as_any()
                 .downcast_ref::<UInt8Array>()
                 .context("read uint8 aggregate value")?
-                .value(row) as u64,
-        )),
-        DataType::UInt16 => Ok(Scalar::U64(
+                .value(row),
+        ))),
+        DataType::UInt16 => Ok(Scalar::U64(u64::from(
             array
                 .as_any()
                 .downcast_ref::<UInt16Array>()
                 .context("read uint16 aggregate value")?
-                .value(row) as u64,
-        )),
-        DataType::UInt32 => Ok(Scalar::U64(
+                .value(row),
+        ))),
+        DataType::UInt32 => Ok(Scalar::U64(u64::from(
             array
                 .as_any()
                 .downcast_ref::<UInt32Array>()
                 .context("read uint32 aggregate value")?
-                .value(row) as u64,
-        )),
+                .value(row),
+        ))),
         DataType::UInt64 => Ok(Scalar::U64(
             array
                 .as_any()
@@ -3326,12 +3330,14 @@ pub(crate) fn scalar_at(array: &dyn Array, row: usize, data_type: &DataType) -> 
                 .value(row),
         )),
         DataType::Float32 => Ok(Scalar::F64(
-            (array
-                .as_any()
-                .downcast_ref::<Float32Array>()
-                .context("read float32 aggregate value")?
-                .value(row) as f64)
-                .to_bits(),
+            f64::from(
+                array
+                    .as_any()
+                    .downcast_ref::<Float32Array>()
+                    .context("read float32 aggregate value")?
+                    .value(row),
+            )
+            .to_bits(),
         )),
         DataType::Float64 => Ok(Scalar::F64(
             array
@@ -3539,6 +3545,10 @@ pub(crate) fn scalar_compare(left: &Scalar, right: &Scalar) -> std::cmp::Orderin
     }
 }
 
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a Float32 output column holds the f64 aggregate rounded to f32"
+)]
 pub(crate) fn build_array(data_type: &DataType, values: &[Option<Scalar>]) -> Result<ArrayRef> {
     macro_rules! values {
         ($convert:expr) => {
@@ -3557,15 +3567,15 @@ pub(crate) fn build_array(data_type: &DataType, values: &[Option<Scalar>]) -> Re
             _ => bail!("aggregate output type mismatch"),
         }))),
         DataType::Int8 => Arc::new(Int8Array::from(values!(|value: &Scalar| match value {
-            Scalar::I64(value) => Ok(*value as i8),
+            Scalar::I64(value) => i8::try_from(*value).context("aggregate value out of range"),
             _ => bail!("aggregate output type mismatch"),
         }))),
         DataType::Int16 => Arc::new(Int16Array::from(values!(|value: &Scalar| match value {
-            Scalar::I64(value) => Ok(*value as i16),
+            Scalar::I64(value) => i16::try_from(*value).context("aggregate value out of range"),
             _ => bail!("aggregate output type mismatch"),
         }))),
         DataType::Int32 => Arc::new(Int32Array::from(values!(|value: &Scalar| match value {
-            Scalar::I64(value) => Ok(*value as i32),
+            Scalar::I64(value) => i32::try_from(*value).context("aggregate value out of range"),
             _ => bail!("aggregate output type mismatch"),
         }))),
         DataType::Int64 => Arc::new(Int64Array::from(values!(|value: &Scalar| match value {
@@ -3573,15 +3583,15 @@ pub(crate) fn build_array(data_type: &DataType, values: &[Option<Scalar>]) -> Re
             _ => bail!("aggregate output type mismatch"),
         }))),
         DataType::UInt8 => Arc::new(UInt8Array::from(values!(|value: &Scalar| match value {
-            Scalar::U64(value) => Ok(*value as u8),
+            Scalar::U64(value) => u8::try_from(*value).context("aggregate value out of range"),
             _ => bail!("aggregate output type mismatch"),
         }))),
         DataType::UInt16 => Arc::new(UInt16Array::from(values!(|value: &Scalar| match value {
-            Scalar::U64(value) => Ok(*value as u16),
+            Scalar::U64(value) => u16::try_from(*value).context("aggregate value out of range"),
             _ => bail!("aggregate output type mismatch"),
         }))),
         DataType::UInt32 => Arc::new(UInt32Array::from(values!(|value: &Scalar| match value {
-            Scalar::U64(value) => Ok(*value as u32),
+            Scalar::U64(value) => u32::try_from(*value).context("aggregate value out of range"),
             _ => bail!("aggregate output type mismatch"),
         }))),
         DataType::UInt64 => Arc::new(UInt64Array::from(values!(|value: &Scalar| match value {
@@ -3926,7 +3936,7 @@ mod tests {
         footer.extend([0x09, 0xC8, 0x01, 0xF1, 0xFF, 0xFF, 0xFF, 0xFF, 0x07, 0x00]);
         let mut forged = bytes[..n - 8 - footer_len].to_vec();
         forged.extend(&footer);
-        forged.extend((footer.len() as u32).to_le_bytes());
+        forged.extend(u32::try_from(footer.len()).unwrap().to_le_bytes());
         forged.extend(b"PAR1");
         std::fs::write(&path, forged).unwrap();
 
@@ -3969,7 +3979,7 @@ mod tests {
         // PageHeader … 7: DictionaryPageHeader { 1: num_values = 2 } is `4C 15 04`. Claim 63
         // values instead (zigzag 0x7E keeps the byte length) in a page that holds 8 bytes.
         let column = source.files[0].metadata.row_group(0).column(0);
-        let offset = column.dictionary_page_offset().unwrap() as usize;
+        let offset = usize::try_from(column.dictionary_page_offset().unwrap()).unwrap();
         let mut bytes = std::fs::read(&path).unwrap();
         let at = offset
             + bytes[offset..offset + 32]
@@ -4592,7 +4602,7 @@ mod tests {
             // `id` is the row's position, so `rows` must list the same numbers.
             let positions = ids(&window.batch)
                 .into_iter()
-                .map(|id| id as u64)
+                .map(|id| u64::try_from(id).unwrap())
                 .collect::<Vec<_>>();
             assert_eq!(window.rows, positions);
             seen.extend(ids(&window.batch));
@@ -4866,7 +4876,7 @@ mod tests {
                 .unwrap();
             let mut counts = vec![0_u64; 30];
             for id in ids(&matches.batch) {
-                counts[id as usize / 1_000] += 1;
+                counts[usize::try_from(id).unwrap() / 1_000] += 1;
             }
             counts
         };
@@ -5188,7 +5198,7 @@ mod tests {
             if let Some(last) = page.last()
                 && window.next_row < source.row_count()
             {
-                assert_eq!(window.next_row, *last as u64 + 1);
+                assert_eq!(window.next_row, u64::try_from(*last).unwrap() + 1);
             }
             seen.extend(page);
             next_row = window.next_row;
@@ -5224,13 +5234,15 @@ mod tests {
             assert!(page.len() <= rows);
             assert_eq!(
                 window.rows,
-                page.iter().map(|id| *id as u64).collect::<Vec<_>>(),
+                page.iter()
+                    .map(|id| u64::try_from(*id).unwrap())
+                    .collect::<Vec<_>>(),
                 "source rows match the ids"
             );
             if page.len() < rows {
                 assert_eq!(window.next_row, source.row_count(), "only the end is short");
             } else if let Some(last) = page.last() {
-                assert_eq!(window.next_row, *last as u64 + 1);
+                assert_eq!(window.next_row, u64::try_from(*last).unwrap() + 1);
             }
             assert_eq!(cursor.position(), window.next_row);
             seen.extend(page);
@@ -6379,7 +6391,7 @@ mod tests {
             let filter = FilterExpr::parse(text).unwrap();
             let expected = (0..3000)
                 .filter(|id| predicate(*id))
-                .map(|id| id as u64)
+                .map(|id| u64::try_from(id).unwrap())
                 .collect::<Vec<_>>();
             let window = source
                 .read_filtered_from(&filter, 0, 3000, &projection, &|_| false)

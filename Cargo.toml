@@ -65,6 +65,14 @@ panic = "deny"
 todo = "deny"
 unimplemented = "deny"
 dbg_macro = "deny"
+# `as` between integers, or from a float, can silently truncate, wrap or drop the sign.
+# Use `try_from`, `From`, or `cast_signed`/`cast_unsigned` for a deliberate reinterpretation
+# of the bits; a deliberate lossy conversion gets `#[expect(..., reason = "...")]`.
+# `cast_precision_loss` (u64 → f64) stays allowed: charts, profiles and progress want it.
+cast_possible_truncation = "deny"
+cast_possible_wrap = "deny"
+cast_sign_loss = "deny"
+cast_lossless = "deny"
 
 # Shipped builds (release.yml) and benchmarks both use this profile.
 [profile.release]
