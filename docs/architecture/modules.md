@@ -6,7 +6,7 @@
 
 ### What the app does
 
-PAVI opens local Parquet files, or a folder of them as one table (ADR 0006), each in its own tab. It reads only footer metadata up front (`ParquetSource::open`, `crates/parquet/src/source.rs:125-159`), and then decodes rows lazily in fixed 4,096-row pages projected to the visible columns. On top of that it layers a deliberately small query engine (one filter, one sort key, one group-by column, limit) executed incrementally on a background thread pool, with every in-memory structure capped by an explicit budget. The GUI adds an Inspector, charts, column profiling, query history, session restore and streaming export. The CLI is a thin, synchronous preview tool for the same reader.
+PAVI opens local Parquet files, or a folder of them as one table (ADR 0006), each in its own tab. It reads only footer metadata up front (`ParquetSource::open`, `crates/parquet/src/source/open.rs`), and then decodes rows lazily in fixed 4,096-row pages projected to the visible columns. On top of that it layers a deliberately small query engine (one filter, one sort key, one group-by column, limit) executed incrementally on a background thread pool, with every in-memory structure capped by an explicit budget. The GUI adds an Inspector, charts, column profiling, query history, session restore and streaming export. The CLI is a thin, synchronous preview tool for the same reader.
 
 ### Tech stack
 
@@ -17,7 +17,7 @@ PAVI opens local Parquet files, or a folder of them as one table (ADR 0006), eac
 | Dialogs | `rfd 0.15` synchronous `FileDialog` (open/save) | `app.rs:444`, `app.rs:855`, `ui/toolbar.rs:115` |
 | Clipboard | egui's `ctx.copy_text` (no extra crate) | `app.rs:1745`, `ui/inspector.rs:66,127` |
 | Parquet/Arrow | `parquet 60` (feature `arrow`), `arrow-array/-schema/-select/-ord 60`, `arrow-cast 60` (value display rules), `calamine` and `rust_xlsxwriter` (reading workbooks, writing `.xlsx`, ADR 0021), `arrow-csv`/`arrow-json`/`arrow-ipc 60` (opening CSV, JSON and Arrow files, Arrow export; ADR 0007), `arrow-array`'s `chrono-tz` feature (named time zones). **No** polars/datafusion/duckdb. | workspace `Cargo.toml` |
-| SQL | `sqlparser 0.62` (GenericDialect) used only for parsing; execution is custom | `crates/query/src/sql.rs` |
+| SQL | `sqlparser 0.62` (GenericDialect) used only for parsing; execution is custom | `crates/query/src/sql.rs`, `sql/` |
 | Network | `ureq 3` (blocking HTTP), `rustls` with `ring` and `rustls-native-certs` (system root certificates); `ring` also signs S3 requests (SigV4). ADR 0008 | `crates/parquet/src/remote.rs` |
 | Threading | `std::thread` + `std::sync::mpsc::sync_channel` + `Arc<AtomicBool>` cancellation. No tokio, no rayon. | `crates/runtime/` |
 | CLI | `clap 4` derive | `crates/cli/src/args.rs` |
@@ -48,8 +48,15 @@ Direction is strictly downward: `app → query → runtime → parquet_reader`. 
 ```text
 crates/parquet/src/            (parquet_reader)
 ├── lib.rs          re-exports the public surface
-├── source.rs       ParquetSource (1,924 lines): open, read_page/window/filtered/sorted/aggregated,
-│                   GroupCollector/Accumulator/Scalar (aggregation)
+├── source.rs       ParquetSource, its files and handles, accessors; Cancelled
+├── source/
+│   ├── open.rs     open*, from_files: local and remote files, folders, converted files
+│   ├── read.rs     read_page/window, readers, decoding, dictionary-page checks, GuardedReader
+│   ├── find.rs     find_text (ADR 0022)
+│   ├── scan.rs     filtered reads, ScanCursor, FilteredWindow, match counts, row-group pruning
+│   ├── sorted.rs   read_sorted, SortOutput, check_sort
+│   ├── group.rs    read_aggregated, GroupCollector/Accumulator/Scalar, group keys, output arrays
+│   └── tests.rs    the source's unit tests
 ├── dataset.rs      folder datasets (ADR 0006): find the files (and the folders searched, with their times), merge their columns (ADR 0019), `key=value` partition columns, their values and statistics
 ├── convert.rs      FileFormat; CSV, JSON and Arrow files read into a temporary Parquet file (ADR 0007); ImportOptions, ImportReport, the retyping second pass (ADR 0020)
 ├── excel.rs        Excel and OpenDocument workbooks read a sheet at a time into Parquet (calamine; size checks, column kinds, two passes) (ADR 0021)
@@ -77,7 +84,11 @@ crates/runtime/src/            (pavi_runtime)
 └── cancellation.rs CancellationToken(Arc<AtomicBool>), ScanProgress(Arc<AtomicU64>): source rows a scan has passed
 
 crates/query/src/              (pavi_query)
-├── sql.rs          SqlAst::parse, Tables, to_logical_plan(_with): direct plans, and prepared plans for joins and subqueries
+├── sql.rs          SqlAst and its parts, Tables, table_name
+├── sql/
+│   ├── parse.rs    SqlAst::parse: the supported subset, from sqlparser's syntax tree
+│   ├── plan.rs     to_logical_plan(_with): direct plans, and prepared plans for joins, unions and subqueries
+│   └── tests.rs    the SQL unit tests
 ├── prep.rs         Prep tree (tables, subqueries, filters, joins, unions, window steps) and PrepTask, the thread that runs it (ADR 0009, 0023, 0024)
 ├── dates.rs        DATE_TRUNC, DATE_DIFF, ± INTERVAL and NOW on wall-clock time in the column's zone (chrono) (ADR 0023)
 ├── logical.rs      LogicalPlan tree (Scan/Prepared/Projection/Filter/Limit/Sort/Aggregate), replace_sort, bind
@@ -123,7 +134,7 @@ crates/app/src/                (pavi)
 - **Shared:** `ParquetSource::open`, `read_window`, `read_filtered_window`, `read_filtered_from`, `scan_cursor` (`ScanCursor`), `FilterExpr::parse`, `Projection`, the `value` module (`format_cell*` for display, `scalar_text` for one value and `ScalarTexts` for a whole column, used by CSV and JSON Lines export and profiling, `format_number` for the grid's number formats, `sql_literal` for Copy as SQL), the `export` module (`ExportFormat`, `BatchWriter`: CSV, JSON Lines, Parquet and Arrow IPC written batch by batch to any `Write`), and the `profile` module (`StatsAccumulator`, `FileProfiler`, `ColumnStats` and the distinct-value caps; the app adds the distribution chart and its threads).
 - **Shared through `pavi_query` (CLI `--sql`, ADR 0011):** the runtime, the query engine and SQL subset, joins and subqueries, and `pavi_query::table_name`, which names the app's tabs and the CLI's `--table` files alike.
 - **GUI-only:** page cache use (`read_page`), the export task (thread, progress, temp file + rename), profiling, charts.
-- **Duplicated logic:** CLI has its own table printer and truncation (`crates/cli/src/output.rs`). Value → text conversion lives in one place, `value.rs`: display, CSV export, profiling and row-group statistics all use it. Aggregation keeps its own typed `Scalar` values (`source.rs::scalar_at`), which are turned back into Arrow arrays and displayed through `value.rs`. Type support is defined once in `types.rs` and used by sort, aggregates, filters and profiling; CSV export uses `value::is_scalar_type`. Charts keep their own checks.
+- **Duplicated logic:** CLI has its own table printer and truncation (`crates/cli/src/output.rs`). Value → text conversion lives in one place, `value.rs`: display, CSV export, profiling and row-group statistics all use it. Aggregation keeps its own typed `Scalar` values (`source/group.rs::scalar_at`), which are turned back into Arrow arrays and displayed through `value.rs`. Type support is defined once in `types.rs` and used by sort, aggregates, filters and profiling; CSV export uses `value::is_scalar_type`. Charts keep their own checks.
 
 ### Cargo features
 
@@ -188,15 +199,15 @@ State changes happen by direct method calls. Every "restart" (open, filter, SQL,
 
 | Function | What it reads | Ref |
 |---|---|---|
-| `ParquetSource::open` | A file, a URL (read with range requests or downloaded, ADR 0008), or every `.parquet` file in a folder (`open_cancellable` stops between files). Bytes are read through `Handle` (a local `File` or a `RemoteReader`), the `ChunkReader` every read path uses. Footers only (`ArrowReaderMetadata::load`, default options → **no page index**; a filtered scan reads the page index and bloom filters of its columns per row group, ADR 0014); builds row-group index + statistics strings | `source.rs:125-159` |
-| `reader_for` | **Re-opens the row group's file** for every read (a window that crosses files uses one reader per file; partition columns are added by `reorder_batch`), builds a `ParquetRecordBatchReader` with `ProjectionMask::roots`, row groups, optional `RowSelection`, batch size 4096 | `source.rs:664-686` |
-| `read_window_batches` / `read_window` | Rows `[first, first+n)` → overlapping row groups + skip/select `RowSelection` | `source.rs:613-662` |
-| `read_page` | `read_window` for page `i` through the `Mutex<PageCache>` | `source.rs:223-242` |
-| `read_filtered_from` | From source row `start_row` (stats-pruned row groups; the first group is entered with a `RowSelection` skip), filter each batch, return ≤n matches, their 0-based source rows (`rows`, one per match, so bounded like the batch) and `next_row`, the row after the last match taken (`FilteredWindow`). Paging with `next_row` reads each row once | `source.rs` (`scan_filtered`) |
-| `scan_cursor` / `ScanCursor::next_window` | The same scan with or without a filter, from `start_row` to the end, keeping one reader per run of row groups open between reads (plus at most one decoded batch not yet handed out), so streaming a whole file opens a reader per run, not per 4,096 rows. Used by query execution without sort or aggregate (grid results, SQL, export), the CLI's streamed output, `--count` and `--profile`, and join scans | `source.rs` |
-| `read_filtered_window` | Offset-based variant (skip the first N matches, scanning from row 0); used by the CLI | `source.rs` |
-| `read_sorted` | Rows that pass the filter are buffered (kept columns + a sequence-number column, the stable tie-breaker). With `limit` ≤ budget rows the buffer is cut back to the best `limit` rows every ~32k rows (top-N). Otherwise a buffer past the budget is sorted and written as a run; the result is `SortOutput::InMemory(batches)` or `SortOutput::Spilled(SortMerge)` | `source.rs`, `spill.rs` |
-| `read_aggregated` | Streaming row-by-row accumulation into `GroupCollector`: each row's key is written as bytes into one reused buffer (`encode_key_at`, the same bytes as `Scalar::encode` of each key value; text and binary read in place) and looked up by them, so a `Scalar` key is built only for a new group. Without GROUP BY every row goes to the one group; a group's size is recomputed only when an accumulator can grow (`COUNT(DISTINCT)`, `MIN`/`MAX` of text or binary) | `source.rs:451-526`, `965-1177` |
+| `ParquetSource::open` | A file, a URL (read with range requests or downloaded, ADR 0008), or every `.parquet` file in a folder (`open_cancellable` stops between files). Bytes are read through `Handle` (a local `File` or a `RemoteReader`), the `ChunkReader` every read path uses. Footers only (`ArrowReaderMetadata::load`, default options → **no page index**; a filtered scan reads the page index and bloom filters of its columns per row group, ADR 0014); builds row-group index + statistics strings | `source/open.rs` |
+| `reader_for` | **Re-opens the row group's file** for every read (a window that crosses files uses one reader per file; partition columns are added by `reorder_batch`), builds a `ParquetRecordBatchReader` with `ProjectionMask::roots`, row groups, optional `RowSelection`, batch size 4096 | `source/read.rs` |
+| `read_window_batches` / `read_window` | Rows `[first, first+n)` → overlapping row groups + skip/select `RowSelection` | `source/read.rs` |
+| `read_page` | `read_window` for page `i` through the `Mutex<PageCache>` | `source/read.rs` |
+| `read_filtered_from` | From source row `start_row` (stats-pruned row groups; the first group is entered with a `RowSelection` skip), filter each batch, return ≤n matches, their 0-based source rows (`rows`, one per match, so bounded like the batch) and `next_row`, the row after the last match taken (`FilteredWindow`). Paging with `next_row` reads each row once | `source/scan.rs` (`scan_filtered`) |
+| `scan_cursor` / `ScanCursor::next_window` | The same scan with or without a filter, from `start_row` to the end, keeping one reader per run of row groups open between reads (plus at most one decoded batch not yet handed out), so streaming a whole file opens a reader per run, not per 4,096 rows. Used by query execution without sort or aggregate (grid results, SQL, export), the CLI's streamed output, `--count` and `--profile`, and join scans | `source/scan.rs` |
+| `read_filtered_window` | Offset-based variant (skip the first N matches, scanning from row 0); used by the CLI | `source/scan.rs` |
+| `read_sorted` | Rows that pass the filter are buffered (kept columns + a sequence-number column, the stable tie-breaker). With `limit` ≤ budget rows the buffer is cut back to the best `limit` rows every ~32k rows (top-N). Otherwise a buffer past the budget is sorted and written as a run; the result is `SortOutput::InMemory(batches)` or `SortOutput::Spilled(SortMerge)` | `source/sorted.rs`, `spill.rs` |
+| `read_aggregated` | Streaming row-by-row accumulation into `GroupCollector`: each row's key is written as bytes into one reused buffer (`encode_key_at`, the same bytes as `Scalar::encode` of each key value; text and binary read in place) and looked up by them, so a `Scalar` key is built only for a new group. Without GROUP BY every row goes to the one group; a group's size is recomputed only when an accumulator can grow (`COUNT(DISTINCT)`, `MIN`/`MAX` of text or binary) | `source/group.rs` |
 | Export writers | `BatchWriter`: `CsvWriter` (any one-byte delimiter: `,` for CSV, a tab for `BatchWriter::tsv`) and `JsonWriter` (hand-rolled), `parquet::arrow::ArrowWriter`, `arrow_ipc::writer::FileWriter`, to any `Write`. The app writes to `<name>.pavi-<gen>.tmp`, then `fs::rename`; the CLI writes to stdout | `crates/parquet/src/export.rs`, `crates/app/src/export.rs` |
 
 Caching: two independent LRU layers of 8 pages each — `PageCache` inside `ParquetSource` (keyed by page index **and** projection, 128 MB cap) and `PaviApp.pages` (8 pages, no byte cap).

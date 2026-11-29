@@ -1,0 +1,504 @@
+//! Reading pages and windows of rows: readers, decoding, dictionary-page
+//! checks and putting decoded columns in projection order.
+
+use super::scan::{RowMap, ScanRun};
+use super::*;
+
+/// Pulls record batches from the Parquet decoder and turns a decoder panic into an error.
+///
+/// arrow-rs panics on some malformed pages instead of returning an error (found by the
+/// `parquet_file` fuzz target; open upstream as apache/arrow-rs#12129 and #6255, list in
+/// docs/FUZZING.md). Guarding here protects every caller, including the CLI and bench, which do
+/// not run inside the runtime's worker guard. After a panic the decoder's state is unknown,
+/// so the reader stops.
+pub(crate) struct GuardedReader<R> {
+    inner: Option<R>,
+}
+
+impl<R> GuardedReader<R> {
+    pub(crate) fn new(inner: R) -> Self {
+        Self { inner: Some(inner) }
+    }
+}
+
+impl<R, E> Iterator for GuardedReader<R>
+where
+    R: Iterator<Item = std::result::Result<RecordBatch, E>>,
+    E: Into<anyhow::Error>,
+{
+    type Item = Result<RecordBatch>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let reader = self.inner.as_mut()?;
+        match catch_unwind(AssertUnwindSafe(|| reader.next())) {
+            Ok(item) => item.map(|batch| batch.map_err(Into::into)),
+            Err(payload) => {
+                self.inner = None;
+                Some(Err(anyhow!(
+                    "malformed Parquet data: {}",
+                    panic_message(&*payload)
+                )))
+            }
+        }
+    }
+}
+
+/// Largest dictionary page PAVI decodes (uncompressed). Writers default to 1 MiB.
+const MAX_DICTIONARY_PAGE_BYTES: i64 = 256 * 1024 * 1024;
+
+/// Page headers are usually under 100 bytes; the read starts here and grows if needed.
+const PAGE_HEADER_FIRST_READ_BYTES: u64 = 1024;
+
+/// Checks the first page of a column chunk if it is a dictionary page.
+/// Anything this can't read or decode is left for the parquet crate to report.
+fn check_dictionary_page(
+    file: &Handle,
+    column: &parquet::file::metadata::ColumnChunkMetaData,
+) -> Result<()> {
+    use parquet::file::reader::{ChunkReader, Length};
+
+    let offset = column
+        .dictionary_page_offset()
+        .unwrap_or(column.data_page_offset());
+    let (Ok(offset), Ok(chunk)) = (
+        u64::try_from(offset),
+        u64::try_from(column.compressed_size()),
+    ) else {
+        return Ok(());
+    };
+    // Read more until the header decodes, up to the whole chunk, so padding a header with
+    // unknown fields can't push it past this check.
+    let limit = chunk.min(file.len().saturating_sub(offset));
+    let mut len = PAGE_HEADER_FIRST_READ_BYTES.min(limit);
+    let sizes = loop {
+        let header = file.get_bytes(offset, usize::try_from(len)?)?;
+        if let Some(sizes) = crate::footer::page_header_sizes(&header) {
+            break sizes;
+        }
+        if len >= limit {
+            return Ok(());
+        }
+        len = len.saturating_mul(16).min(limit);
+    };
+    if sizes.page_type != Some(crate::footer::DICTIONARY_PAGE) {
+        return Ok(());
+    }
+    let (Some(values), Some(bytes)) = (sizes.dictionary_values, sizes.uncompressed_size) else {
+        return Ok(());
+    };
+    if bytes > MAX_DICTIONARY_PAGE_BYTES {
+        bail!(
+            "dictionary page is {bytes} bytes, over PAVI's {MAX_DICTIONARY_PAGE_BYTES}-byte limit"
+        );
+    }
+    // Smallest PLAIN encoding of one dictionary value, in bits.
+    let bits_per_value: i64 = match column.column_type() {
+        parquet::basic::Type::BOOLEAN => 1,
+        parquet::basic::Type::INT32 | parquet::basic::Type::FLOAT => 32,
+        parquet::basic::Type::INT64 | parquet::basic::Type::DOUBLE => 64,
+        parquet::basic::Type::INT96 => 96,
+        parquet::basic::Type::BYTE_ARRAY => 32, // 4-byte length prefix
+        parquet::basic::Type::FIXED_LEN_BYTE_ARRAY => {
+            8 * i64::from(column.column_descr().type_length().max(1))
+        }
+    };
+    let needed_bits = values.saturating_mul(bits_per_value);
+    if values < 0 || bytes < 0 || needed_bits > bytes.saturating_mul(8) {
+        bail!("dictionary page claims {values} values but holds only {bytes} bytes");
+    }
+    Ok(())
+}
+
+impl ParquetSource {
+    pub fn read_window(
+        &self,
+        first_row: u64,
+        row_count: usize,
+        projection: &Projection,
+    ) -> Result<RecordBatch> {
+        let batches = self.read_window_batches(first_row, row_count, projection)?;
+        self.concat_or_empty(projection, batches)
+    }
+
+    pub fn read_page(&self, page_index: u64, projection: &Projection) -> Result<DataPage> {
+        let key = PageKey::new(page_index, projection.clone());
+        if let Some(page) = self
+            .cache
+            .lock()
+            .map_err(|_| anyhow!("page cache lock poisoned"))?
+            .get(&key)
+        {
+            return Ok(page);
+        }
+
+        let window = RowWindow::for_page(page_index, self.row_count());
+        let batches = self.read_window_batches(window.first_row, window.row_count, projection)?;
+        let page = DataPage::new(key, window, batches);
+        self.cache
+            .lock()
+            .map_err(|_| anyhow!("page cache lock poisoned"))?
+            .insert(page.clone());
+        Ok(page)
+    }
+
+    /// A reader over `run` from `start_row` on, with its file and the source rows
+    /// it decodes. With a `filter`, pages whose page-index statistics rule it out
+    /// are skipped (ADR 0014).
+    pub(super) fn run_reader(
+        &self,
+        run: &ScanRun,
+        projection: &Projection,
+        start_row: u64,
+        filter: Option<&FilterExpr>,
+    ) -> Result<(
+        &SourceFile,
+        GuardedReader<parquet::arrow::arrow_reader::ParquetRecordBatchReader>,
+        RowMap,
+    )> {
+        let file = self
+            .files
+            .get(run.file)
+            .ok_or_else(|| anyhow!("file {} out of range", run.file))?;
+        let run_end = run.first_row + run.row_count;
+        // Only the run containing `start_row` starts part-way through.
+        let from = start_row.clamp(run.first_row, run_end);
+        let mut ranges: Vec<Range<u64>> = Vec::new();
+        let mut pruned = false;
+        let handle = match filter {
+            Some(_) => Some(file.open()?),
+            None => None,
+        };
+        let leaf_of = |column: usize| {
+            if column >= self.file_columns {
+                return None;
+            }
+            file.leaf_columns.get(column).copied().flatten()
+        };
+        let mut group_first = run.first_row;
+        for &local in &run.local_row_groups {
+            let row_group = file
+                .metadata
+                .row_groups()
+                .get(local)
+                .ok_or_else(|| anyhow!("row group {local} out of range"))?;
+            let group_rows = u64::try_from(row_group.num_rows())?;
+            let group_end = group_first + group_rows;
+            let allowed = match (filter, &handle) {
+                (Some(filter), Some(handle)) => page_prune::row_group_ranges(
+                    filter,
+                    &page_prune::PageContext {
+                        reader: handle,
+                        row_group,
+                        schema: &self.dataset_metadata.schema,
+                        leaf_of: &leaf_of,
+                    },
+                ),
+                _ => None,
+            };
+            pruned |= allowed.is_some();
+            let allowed = allowed.unwrap_or_else(|| std::iter::once(0..usize::MAX).collect());
+            for range in allowed {
+                let start = group_first.saturating_add(range.start as u64).max(from);
+                let end = group_first.saturating_add(range.end as u64).min(group_end);
+                if start >= end {
+                    continue;
+                }
+                match ranges.last_mut() {
+                    Some(last) if last.end == start => last.end = end,
+                    _ => ranges.push(start..end),
+                }
+            }
+            group_first = group_end;
+        }
+        let selection = if pruned || from > run.first_row {
+            let mut selectors = Vec::with_capacity(ranges.len() * 2 + 1);
+            let mut at = run.first_row;
+            for range in &ranges {
+                if range.start > at {
+                    selectors.push(RowSelector::skip(usize::try_from(range.start - at)?));
+                }
+                selectors.push(RowSelector::select(usize::try_from(
+                    range.end - range.start,
+                )?));
+                at = range.end;
+            }
+            if run_end > at {
+                selectors.push(RowSelector::skip(usize::try_from(run_end - at)?));
+            }
+            Some(RowSelection::from(selectors))
+        } else {
+            None
+        };
+        let reader = self.reader_for(file, projection, run.local_row_groups.clone(), selection)?;
+        Ok((
+            file,
+            reader,
+            RowMap {
+                ranges: ranges.into(),
+                end: run_end,
+            },
+        ))
+    }
+
+    fn read_window_batches(
+        &self,
+        first_row: u64,
+        row_count: usize,
+        projection: &Projection,
+    ) -> Result<Vec<RecordBatch>> {
+        let row_count = self
+            .dataset_metadata
+            .validate_window(first_row, row_count)
+            .with_context(|| {
+                format!("validate row window first_row={first_row} row_count={row_count}")
+            })?;
+        if row_count == 0 {
+            return Ok(Vec::new());
+        }
+
+        let row_group_indexes = self
+            .dataset_metadata
+            .overlapping_row_group_indexes(first_row, row_count);
+        if row_group_indexes.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let end_row = first_row + row_count as u64;
+        let mut batches = Vec::new();
+        // Consecutive row groups of one file are read with one reader.
+        let mut start = 0;
+        while start < row_group_indexes.len() {
+            let file_index = self
+                .row_group_files
+                .get(row_group_indexes[start])
+                .map(|(file, _)| *file);
+            let end = start
+                + row_group_indexes[start..]
+                    .iter()
+                    .take_while(|index| {
+                        self.row_group_files.get(**index).map(|(file, _)| *file) == file_index
+                    })
+                    .count();
+            let groups = &row_group_indexes[start..end.max(start + 1)];
+            start = end.max(start + 1);
+
+            let (first_group, last_group) = match (groups.first(), groups.last()) {
+                (Some(first), Some(last)) => (
+                    self.row_groups()
+                        .get(*first)
+                        .ok_or_else(|| anyhow!("row group {first} out of range"))?,
+                    self.row_groups()
+                        .get(*last)
+                        .ok_or_else(|| anyhow!("row group {last} out of range"))?,
+                ),
+                _ => continue,
+            };
+            let chunk_start = first_group.first_row;
+            let chunk_end = last_group.first_row + last_group.row_count;
+            let select_from = first_row.max(chunk_start);
+            let select_to = end_row.min(chunk_end);
+            if select_to <= select_from {
+                continue;
+            }
+            let mut selectors = Vec::new();
+            let skip_before = usize::try_from(select_from - chunk_start)?;
+            if skip_before > 0 {
+                selectors.push(RowSelector::skip(skip_before));
+            }
+            selectors.push(RowSelector::select(usize::try_from(
+                select_to - select_from,
+            )?));
+
+            let (file, _) = self.locate(groups[0])?;
+            let local = groups
+                .iter()
+                .map(|group| self.locate(*group).map(|(_, local)| local))
+                .collect::<Result<Vec<_>>>()?;
+            let mut reader =
+                self.reader_for(file, projection, local, Some(RowSelection::from(selectors)))?;
+            while let Some(batch) = reader.next().transpose()? {
+                if batch.num_rows() > 0 {
+                    batches.push(self.reorder_batch(batch, projection, file)?);
+                }
+            }
+        }
+
+        Ok(batches)
+    }
+
+    /// The top-level columns of `file` decoded for `projection`, in file order.
+    /// Partition columns and columns the file lacks are not stored; when only
+    /// they are wanted, the file's first column is decoded so batches still
+    /// carry their row counts.
+    fn decoded_columns(&self, projection: &Projection, file: &SourceFile) -> Vec<usize> {
+        let mut columns = projection
+            .as_slice()
+            .iter()
+            .filter_map(|column| file.columns.get(*column).copied().flatten())
+            .collect::<Vec<_>>();
+        columns.sort_unstable();
+        columns.dedup();
+        if columns.is_empty() && !file.arrow_metadata.schema().fields().is_empty() {
+            columns.push(0);
+        }
+        columns
+    }
+
+    /// A reader over `row_groups` (indexes within `source_file`).
+    fn reader_for(
+        &self,
+        source_file: &SourceFile,
+        projection: &Projection,
+        row_groups: Vec<usize>,
+        selection: Option<RowSelection>,
+    ) -> Result<GuardedReader<parquet::arrow::arrow_reader::ParquetRecordBatchReader>> {
+        let file = source_file.open()?;
+        let parquet_columns = self.decoded_columns(projection, source_file);
+        self.check_dictionary_pages(&file, source_file, &parquet_columns, &row_groups)?;
+        let builder = ParquetRecordBatchReaderBuilder::new_with_metadata(
+            file,
+            source_file.arrow_metadata.clone(),
+        );
+        let projection = ProjectionMask::roots(builder.parquet_schema(), parquet_columns);
+        let mut builder = builder
+            .with_batch_size(BATCH_SIZE)
+            .with_projection(projection)
+            .with_row_groups(row_groups);
+
+        if let Some(selection) = selection {
+            builder = builder.with_row_selection(selection);
+        }
+
+        Ok(GuardedReader::new(builder.build()?))
+    }
+
+    /// Rejects dictionary pages whose header claims more values than the page can hold.
+    ///
+    /// The parquet crate sizes the dictionary from the header's `num_values` before decoding
+    /// (`DictDecoder::set_dict`), so a 20-byte page claiming 1.5 billion values allocates
+    /// gigabytes, and a failed allocation aborts the process. Each chunk is checked once.
+    fn check_dictionary_pages(
+        &self,
+        file: &Handle,
+        source_file: &SourceFile,
+        root_columns: &[usize],
+        row_groups: &[usize],
+    ) -> Result<()> {
+        let schema = source_file.metadata.file_metadata().schema_descr();
+        let leaves: Vec<usize> = (0..schema.num_columns())
+            .filter(|&leaf| root_columns.contains(&schema.get_column_root_idx(leaf)))
+            .collect();
+        for &group in row_groups {
+            let Some(row_group) = source_file.metadata.row_groups().get(group) else {
+                continue;
+            };
+            for &leaf in &leaves {
+                let key = (source_file.first_row_group + group, leaf);
+                let already = self
+                    .checked_dictionaries
+                    .lock()
+                    .map_err(|_| anyhow!("dictionary check lock poisoned"))?
+                    .contains(&key);
+                if already {
+                    continue;
+                }
+                if let Some(column) = row_group.columns().get(leaf) {
+                    check_dictionary_page(file, column).with_context(|| {
+                        format!(
+                            "malformed Parquet data in column {} of row group {group}",
+                            column.column_path()
+                        )
+                    })?;
+                }
+                self.checked_dictionaries
+                    .lock()
+                    .map_err(|_| anyhow!("dictionary check lock poisoned"))?
+                    .insert(key);
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn concat_or_empty(
+        &self,
+        projection: &Projection,
+        mut batches: Vec<RecordBatch>,
+    ) -> Result<RecordBatch> {
+        if batches.is_empty() {
+            return Ok(self.empty_batch(projection));
+        }
+
+        if batches.len() == 1
+            && let Some(batch) = batches.pop()
+        {
+            return Ok(batch);
+        }
+
+        Ok(concat_batches(&batches[0].schema(), &batches)?)
+    }
+
+    pub(super) fn empty_batch(&self, projection: &Projection) -> RecordBatch {
+        RecordBatch::new_empty(Arc::new(self.projected_schema(projection)))
+    }
+
+    fn projected_schema(&self, projection: &Projection) -> Schema {
+        let fields: Vec<Field> = projection
+            .as_slice()
+            .iter()
+            .map(|column| self.dataset_metadata.schema.field(*column).clone())
+            .collect();
+        Schema::new(fields)
+    }
+
+    /// Puts a decoded batch of `file` into `projection` order, adding partition
+    /// columns.
+    pub(super) fn reorder_batch(
+        &self,
+        batch: RecordBatch,
+        projection: &Projection,
+        file: &SourceFile,
+    ) -> Result<RecordBatch> {
+        let decoded = self.decoded_columns(projection, file);
+        let rows = batch.num_rows();
+        let arrays = projection
+            .as_slice()
+            .iter()
+            .map(|&column| {
+                if column >= self.file_columns {
+                    let partition = column - self.file_columns;
+                    let data_type = self
+                        .partition_columns
+                        .get(partition)
+                        .map(|partition| &partition.data_type)
+                        .ok_or_else(|| anyhow!("partition column {column} out of range"))?;
+                    let value = file.partition_values.get(partition).cloned().flatten();
+                    return constant_array(data_type, value.as_deref(), rows);
+                }
+                let wanted = self.dataset_metadata.schema.field(column).data_type();
+                // A folder column this file doesn't have (ADR 0019).
+                let Some(own) = file.columns.get(column).copied().flatten() else {
+                    return Ok(arrow_array::new_null_array(wanted, rows));
+                };
+                let array = decoded
+                    .iter()
+                    .position(|read_column| *read_column == own)
+                    .map(|position| batch.column(position).clone())
+                    .ok_or_else(|| anyhow!("projected column {column} was not decoded"))?;
+                // A column stored as a dictionary (or a narrow Decimal256) is
+                // read as its values (`types::read_type`), and a folder column
+                // stored as a narrower type than other files' is widened.
+                if array.data_type() == wanted {
+                    Ok(array)
+                } else {
+                    arrow_cast::cast(&array, wanted)
+                        .with_context(|| format!("read column {column} as {wanted}"))
+                }
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(RecordBatch::try_new_with_options(
+            Arc::new(self.projected_schema(projection)),
+            arrays,
+            &RecordBatchOptions::new().with_row_count(Some(rows)),
+        )?)
+    }
+}

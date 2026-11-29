@@ -55,7 +55,7 @@ cargo +nightly fuzz tmin parquet_file fuzz/artifacts/parquet_file/crash-<hash>  
 
 Then fix it like any bug, with a regular `#[test]` that fails before the fix. Minimized Parquet
 inputs are usually still several KB, so prefer building the bad file in the test (see
-`opens_files_whose_embedded_arrow_schema_is_corrupt` in `source.rs`) over checking bytes in.
+`opens_files_whose_embedded_arrow_schema_is_corrupt` in `source/tests.rs`) over checking bytes in.
 
 Panics inside `parquet`/`arrow` are dependency bugs. `parquet_reader` already contains them
 (`load_arrow_metadata` at open, `GuardedReader` while decoding, and `convert::convert`, which
