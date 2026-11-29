@@ -1,18 +1,19 @@
 [package]
 name = "pavi_runtime"
 version.workspace = true
-edition = "2024"
+edition.workspace = true
+rust-version.workspace = true
 publish = false
 
 [dependencies]
 anyhow.workspace = true
 arrow-array.workspace = true
-parquet_reader = { path = "../parquet" }
+parquet_reader.workspace = true
 
 [dev-dependencies]
 arrow-schema.workspace = true
 parquet.workspace = true
-tempfile = "3"
+tempfile.workspace = true
 
 [lints]
 workspace = true

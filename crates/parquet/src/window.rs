@@ -889,7 +889,7 @@ impl<'a> WindowState<'a> {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     fn compute(
         &mut self,
         batch: &RecordBatch,
