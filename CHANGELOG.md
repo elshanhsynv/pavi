@@ -11,6 +11,7 @@ matches the tag as the GitHub Release notes, so write entries for users.
 - Sorting large files is faster: 15–20% for most sorts, and up to 40% for a sort by text and another column (`category, user_id` on 5 million rows: 2.6 s instead of 4.4 s). Sorts that spill to disk write their temporary files faster, and several sort keys with text among them are compared in one step.
 
 ### Fixed
+- In the light theme, the × of the window's close button is now light on its red background when you point at it, as in Windows, instead of dark and hard to see.
 - Text fields, buttons, checkboxes, dropdowns and the Grid / SQL switch have a clearer outline in both themes, so an empty filter, Go to row or find box shows where it is. Their edge now stands out at 3:1 or more against every background; it was about 1.5:1.
 - Chart series are easier to tell apart, including for people with colour blindness. The first two colours are unchanged; the next four are a rose, purple, teal and green that each differ in lightness too, so no two series look alike. Before, the first and fourth series (blue and purple) looked the same to many colour-blind viewers.
 - Numbers too large for their column are no longer silently clipped or wrapped. In an Excel sheet, a decimal number beyond the 64-bit range in a whole-number column is read as empty, and so is a duration that large. A chart's date or time axis shows no label for such a value instead of a date in the year 292 million. ROUND of a whole number to tens or more gives NULL instead of the largest number when the result overflows.

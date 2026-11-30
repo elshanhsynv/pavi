@@ -526,10 +526,10 @@ pub fn window_button(ui: &mut egui::Ui, glyph: Icon, label: &str, danger: bool) 
         ui,
         rect.center(),
         glyph,
-        if hovered {
-            theme::text()
-        } else {
-            theme::muted()
+        match (hovered, danger) {
+            (true, true) => theme::on_close_hover(),
+            (true, false) => theme::text(),
+            (false, _) => theme::muted(),
         },
     );
     response.on_hover_text(label)

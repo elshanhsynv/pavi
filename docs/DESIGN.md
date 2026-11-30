@@ -36,6 +36,7 @@ Each token is a field of `Palette` (`theme::DARK`, `theme::LIGHT`), read in UI c
 | `error()` | Errors, everywhere |
 | `success()` | The idle status dot |
 | `close_hover()` | The window close button under the pointer |
+| `on_close_hover()` | The close icon on a `close_hover()` fill: light in both themes, at least 4.5:1 |
 | `type_number()`, `type_temporal()`, `type_bool()` | Type labels in grid headers and the schema list, by type family (other types use `muted()`) |
 | `chart_series()` (6), `chart_bar()`, `chart_grid()` | Chart series in order (the first Y column takes the first colour, also in the form's swatches and the legend): blue (`type_number`), oak (`accent`), rose, purple, teal, green. Each series differs from every other in lightness as well as hue, so a test holds every pair apart (ΔE ≥ 15) under protanopia, deuteranopia and tritanopia, and each at 3.5:1 on the plot. Then histogram bars and grid lines behind the marks |
 | `sql_keyword()`, `sql_function()`, `sql_string()`, `sql_number()`, `sql_muted()` | SQL editor highlighting; column names and `dataset` use `text()`, unknown names and comments `sql_muted()` so a typo stands out |
