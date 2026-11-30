@@ -21,8 +21,12 @@ pub struct Palette {
     pub header: Color32,
     /// A control or header under the pointer.
     pub hover: Color32,
-    /// Panel, popup and control outlines.
+    /// Panel, popup and window outlines, and dividers.
     pub border: Color32,
+    /// Outlines of things to type into or click: text fields, buttons,
+    /// checkboxes, dropdowns and segmented switches. At least 3:1 on every
+    /// surface, so a field shows where it is (WCAG 1.4.11).
+    pub input_border: Color32,
     /// Lines between grid cells.
     pub grid_line: Color32,
     /// Primary text.
@@ -63,6 +67,7 @@ pub const DARK: Palette = Palette {
     header: Color32::from_rgb(37, 35, 33),
     hover: Color32::from_rgb(50, 47, 43),
     border: Color32::from_rgb(56, 53, 48),
+    input_border: Color32::from_rgb(115, 110, 101),
     grid_line: Color32::from_rgb(35, 33, 31),
     text: Color32::from_rgb(232, 228, 220),
     muted: Color32::from_rgb(160, 153, 141),
@@ -91,6 +96,7 @@ pub const LIGHT: Palette = Palette {
     header: Color32::from_rgb(232, 228, 222),
     hover: Color32::from_rgb(220, 215, 207),
     border: Color32::from_rgb(208, 202, 193),
+    input_border: Color32::from_rgb(134, 128, 119),
     grid_line: Color32::from_rgb(232, 229, 223),
     text: Color32::from_rgb(33, 31, 28),
     muted: Color32::from_rgb(104, 98, 89),
@@ -140,6 +146,9 @@ pub fn hover() -> Color32 {
 }
 pub fn border() -> Color32 {
     palette().border
+}
+pub fn input_border() -> Color32 {
+    palette().input_border
 }
 pub fn grid_line() -> Color32 {
     palette().grid_line
@@ -427,7 +436,7 @@ fn style(ctx: &egui::Context, light: bool) -> egui::Style {
     widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, palette.text);
     widgets.inactive.bg_fill = palette.header;
     widgets.inactive.weak_bg_fill = palette.header;
-    widgets.inactive.bg_stroke = Stroke::new(1.0_f32, palette.border);
+    widgets.inactive.bg_stroke = Stroke::new(1.0_f32, palette.input_border);
     widgets.inactive.fg_stroke = Stroke::new(1.0_f32, palette.text);
     widgets.hovered.bg_fill = palette.hover;
     widgets.hovered.weak_bg_fill = palette.hover;
@@ -439,7 +448,7 @@ fn style(ctx: &egui::Context, light: bool) -> egui::Style {
     widgets.active.fg_stroke = Stroke::new(1.0_f32, palette.text);
     widgets.open.bg_fill = palette.hover;
     widgets.open.weak_bg_fill = palette.hover;
-    widgets.open.bg_stroke = Stroke::new(1.0_f32, palette.border);
+    widgets.open.bg_stroke = Stroke::new(1.0_f32, palette.input_border);
     widgets.open.fg_stroke = Stroke::new(1.0_f32, palette.text);
     for widget in [
         &mut widgets.noninteractive,
@@ -548,6 +557,12 @@ mod tests {
                         contrast(color, surface)
                     );
                 }
+                // Control outlines: WCAG 1.4.11 non-text contrast.
+                assert!(
+                    contrast(palette.input_border, surface) >= 3.0,
+                    "input_border on {surface:?}: {:.2}",
+                    contrast(palette.input_border, surface)
+                );
             }
             assert!(contrast(palette.on_accent, palette.accent) >= 4.5);
             assert!(contrast(palette.text, palette.selected) >= 4.5);
