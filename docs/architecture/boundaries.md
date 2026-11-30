@@ -31,7 +31,7 @@ Export writes CSV, Parquet, JSON Lines (`.jsonl`), Arrow IPC file format (`.arro
 ## Parquet/Arrow features
 | Feature | Status |
 |---|---|
-| Column projection | Top-level roots only (`ProjectionMask::roots`); nested columns are read whole (tested: `source.rs:1735`) |
+| Column projection | Top-level roots only (`ProjectionMask::roots`); nested columns are read whole (tested in `crates/parquet/src/source/tests.rs`) |
 | Row-group pruning | For filters, using min/max stats. Each top-level column is mapped to its Parquet leaf (`statistics::leaf_columns`), so plain columns of a file with nested columns are pruned too; a test on a nested column never rules a group out. Decimals stored as byte arrays are not pruned. |
 | Page index / bloom filters | Not loaded with the footer. A filtered scan reads them per row group for the columns it tests (ADR 0014): the page index skips pages whose min/max rule the filter out (same rule as row groups; a chunk's index ≤ 4 MB), and a bloom filter skips row groups an `==` value is absent from (ints, `Date32`, text, binary; filter ≤ 16 MB, its length recorded in the footer). |
 | Display formatting (`value.rs`) | Ints, floats and bools via `Display`; strings (Utf8/LargeUtf8/Utf8View) as-is; binary types as hex; dictionary cells show the referenced value. Dates, timestamps, times, durations, intervals, decimals, Float16 and run-end-encoded values use arrow-cast's rules: `2022-01-08`, naive `2023-11-14T22:13:20`, zoned `2023-11-14T23:13:20+01:00` (UTC as `Z`), `123.45`, `PT90S`. `Date64` shows as a date-time. List/LargeList/FixedSizeList/Struct/Map are bounded (≤8 deep, ≤16 items). |

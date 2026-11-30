@@ -23,11 +23,11 @@ Read `docs/architecture/data-flows.md` §4.3 (filter) and §4.5 (SQL) first.
 | Layer | File | What to touch |
 |---|---|---|
 | Filter grammar | `crates/parquet/src/filter.rs` | `FilterOp`; the parser (`parse_filter` for AND/OR/brackets, `parse_test` for one test); `Comparison::validate_type`, `ordered_value`, `evaluate_batch` and `might_match_statistics` (row-group pruning must stay correct: when unsure, return `true`); `Display`, so text written from a filter parses back. A new form that can be written as existing comparisons (as `IN` and `BETWEEN` are) needs only the parser |
-| SQL parsing | `crates/query/src/sql.rs` | `SqlAst::parse` (reject what you don't support, with a specific message), `SqlPredicate`/`SqlProjection`/`SqlSort`, `to_logical_plan` |
+| SQL parsing | `crates/query/src/sql.rs`, `sql/parse.rs`, `sql/plan.rs` | `SqlPredicate`/`SqlProjection`/`SqlSort` (in `sql.rs`), `SqlAst::parse` (in `parse.rs`; reject what you don't support, with a specific message), `to_logical_plan` (in `plan.rs`) |
 | Logical plan | `crates/query/src/logical.rs` | New node or field, builder method |
 | Planner | `crates/query/src/planner.rs` | `Planner::plan` validation; `PhysicalPlan` field + accessor |
 | Execution | `crates/query/src/execution.rs` | `schedule_next` strategy precedence (aggregate → sort → filter → scan) |
-| Reader | `crates/parquet/src/source.rs` | The `read_*` function; reuse `scan_filtered`, `validate_sort`, `validate_aggregate` |
+| Reader | `crates/parquet/src/source/` | The `read_*` function (`scan.rs`, `sorted.rs`, `group.rs`); reuse `scan_filtered`, `validate_sort`, `validate_aggregate` |
 | Runtime | `crates/runtime/src/scheduler.rs` | Only if a new `ReadOperation` is needed (`read_source`) |
 | UI | `crates/app/src/app.rs`, `ui/sql.rs`, `ui/toolbar.rs` | Error text under the input; history entry |
 

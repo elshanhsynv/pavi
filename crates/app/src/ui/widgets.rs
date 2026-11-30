@@ -446,7 +446,7 @@ pub fn segmented<T: Copy + PartialEq>(
     ui.painter().rect_stroke(
         rect,
         theme::RADIUS,
-        Stroke::new(1.0_f32, theme::border()),
+        Stroke::new(1.0_f32, theme::input_border()),
         egui::StrokeKind::Inside,
     );
     let mut clicked = None;

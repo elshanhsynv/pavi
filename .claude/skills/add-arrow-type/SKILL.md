@@ -17,8 +17,8 @@ Current support is the table in `docs/architecture/boundaries.md` ("Parquet/Arro
 | Grid display, clipboard | `value::format_cell_with_limit` | Bounded output (256 chars; nested ≤ 8 deep / 16 items) |
 | CSV export, profiling text | `value::scalar_text`, `value::is_scalar_type` | Full-length text; must match the grid |
 | Filter | `types::is_comparable`, `filter.rs` `ordered_value`, `evaluate_batch`, `might_match_statistics` | Parse the literal in the column's own units (time zones, scale) |
-| Sort | `types::is_comparable`, `source.rs` `validate_sort` | Stable tie-breaker already exists |
-| MIN/MAX/GROUP BY | `types::is_comparable`, `source.rs` `scalar_at` + `Scalar` | Result keeps the input type |
+| Sort | `types::is_comparable`, `source/sorted.rs` `validate_sort` | Stable tie-breaker already exists |
+| MIN/MAX/GROUP BY | `types::is_comparable`, `source/group.rs` `scalar_at` + `Scalar` | Result keeps the input type |
 | SUM/AVG | `types::is_numeric` | |
 | Profiling | `crates/app/src/profile.rs` `ProfileAccumulator` | Histogram only for numbers; ordering by value, not text |
 | Charts | `crates/app/src/chart.rs` `ChartAccumulator` | Has its own checks; keep them in line |

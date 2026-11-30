@@ -15,7 +15,7 @@ icons and shared controls in `crates/app/src/ui/widgets.rs`. This file explains 
 
 ## Color tokens (`ui/theme.rs`)
 
-Each token is a field of `Palette` (`theme::DARK`, `theme::LIGHT`), read in UI code through a function of the same name: `theme::muted()`, `theme::chart_series()`. Both palettes are held to WCAG contrast by a test: 7:1 for body text, 4.5:1 for muted text, the accent, errors and type colours on every surface.
+Each token is a field of `Palette` (`theme::DARK`, `theme::LIGHT`), read in UI code through a function of the same name: `theme::muted()`, `theme::chart_series()`. Both palettes are held to WCAG contrast by a test: 7:1 for body text, 4.5:1 for muted text, the accent, errors and type colours, and 3:1 for control outlines (`input_border()`), on every surface.
 
 | Token | Use |
 |---|---|
@@ -24,7 +24,8 @@ Each token is a field of `Palette` (`theme::DARK`, `theme::LIGHT`), read in UI c
 | `panel()` | Bars, the Inspector, popups and windows |
 | `header()` | Grid header, resting control fill, the row of the selected cell |
 | `hover()` | A control or header under the pointer |
-| `border()` | Panel, popup and control outlines |
+| `border()` | Panel, popup and window outlines, dividers |
+| `input_border()` | Outlines of things to type into or click: text fields, buttons, checkboxes, dropdowns, `segmented` (egui's resting and open widget stroke). At least 3:1 on every surface |
 | `grid_line()` | Lines between grid cells |
 | `text()` | Primary text |
 | `muted()` | Secondary text, labels, resting icons, `null` cells |
