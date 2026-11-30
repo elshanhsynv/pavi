@@ -49,8 +49,12 @@ pub struct Palette {
     pub type_temporal: Color32,
     /// Boolean type labels.
     pub type_bool: Color32,
-    /// Two more chart series colours, after the type colours and the accent.
-    pub chart_extra: [Color32; 2],
+    /// Chart series, in order: the first Y column gets the first colour.
+    /// The first two are `type_number` and `accent`; the rest differ from
+    /// every other series in lightness too, so they stay apart for people
+    /// with colour blindness (a test checks this). Each is at least 3.5:1 on
+    /// `background`, the plot's ground.
+    pub chart_series: [Color32; 6],
     /// Chart grid lines behind the marks.
     pub chart_grid: Color32,
 }
@@ -76,9 +80,13 @@ pub const DARK: Palette = Palette {
     type_number: Color32::from_rgb(132, 180, 228),
     type_temporal: Color32::from_rgb(198, 164, 224),
     type_bool: Color32::from_rgb(150, 204, 150),
-    chart_extra: [
-        Color32::from_rgb(232, 128, 160),
-        Color32::from_rgb(120, 200, 200),
+    chart_series: [
+        Color32::from_rgb(132, 180, 228),
+        Color32::from_rgb(226, 168, 92),
+        Color32::from_rgb(207, 69, 111),
+        Color32::from_rgb(156, 87, 208),
+        Color32::from_rgb(194, 226, 226),
+        Color32::from_rgb(58, 135, 58),
     ],
     chart_grid: Color32::from_rgb(44, 42, 39),
 };
@@ -104,9 +112,13 @@ pub const LIGHT: Palette = Palette {
     type_number: Color32::from_rgb(30, 100, 170),
     type_temporal: Color32::from_rgb(124, 72, 166),
     type_bool: Color32::from_rgb(36, 106, 46),
-    chart_extra: [
-        Color32::from_rgb(190, 60, 110),
-        Color32::from_rgb(20, 128, 128),
+    chart_series: [
+        Color32::from_rgb(30, 100, 170),
+        Color32::from_rgb(140, 82, 14),
+        Color32::from_rgb(185, 47, 100),
+        Color32::from_rgb(77, 45, 103),
+        Color32::from_rgb(13, 150, 150),
+        Color32::from_rgb(23, 69, 30),
     ],
     chart_grid: Color32::from_rgb(226, 222, 215),
 };
@@ -205,15 +217,7 @@ pub fn sql_muted() -> Color32 {
 
 /// Chart series, in order: the first Y column gets the first colour.
 pub fn chart_series() -> [Color32; 6] {
-    let palette = palette();
-    [
-        palette.type_number,
-        palette.accent,
-        palette.type_bool,
-        palette.type_temporal,
-        palette.chart_extra[0],
-        palette.chart_extra[1],
-    ]
+    palette().chart_series
 }
 /// Chart grid lines behind the marks.
 pub fn chart_grid() -> Color32 {
@@ -551,6 +555,91 @@ mod tests {
             }
             assert!(contrast(palette.on_accent, palette.accent) >= 4.5);
             assert!(contrast(palette.text, palette.selected) >= 4.5);
+        }
+    }
+
+    /// Colour difference (CIE76 ΔE) between `a` and `b` as seen with normal
+    /// vision and with full protanopia, deuteranopia and tritanopia
+    /// (Machado, Oliveira and Fernandes 2009): the smallest of the four.
+    fn worst_case_difference(a: Color32, b: Color32) -> f32 {
+        const SIGHTS: [[[f32; 3]; 3]; 4] = [
+            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            [
+                [0.152_286, 1.052_583, -0.204_868],
+                [0.114_503, 0.786_281, 0.099_216],
+                [-0.003_882, -0.048_116, 1.051_998],
+            ],
+            [
+                [0.367_322, 0.860_646, -0.227_968],
+                [0.280_085, 0.672_501, 0.047_413],
+                [-0.011_820, 0.042_940, 0.968_881],
+            ],
+            [
+                [1.255_528, -0.076_749, -0.178_779],
+                [-0.078_411, 0.930_809, 0.147_602],
+                [0.004_733, 0.691_367, 0.303_900],
+            ],
+        ];
+        let linear = |color: Color32| {
+            [color.r(), color.g(), color.b()].map(|value| {
+                let value = f32::from(value) / 255.0;
+                if value <= 0.040_45 {
+                    value / 12.92
+                } else {
+                    ((value + 0.055) / 1.055).powf(2.4)
+                }
+            })
+        };
+        let lab = |rgb: [f32; 3]| {
+            let [r, g, b] = rgb.map(|value| value.clamp(0.0, 1.0));
+            let f = |t: f32| {
+                if t > 0.008_856 {
+                    t.cbrt()
+                } else {
+                    7.787 * t + 16.0 / 116.0
+                }
+            };
+            let x = f((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.950_47);
+            let y = f(0.2126 * r + 0.7152 * g + 0.0722 * b);
+            let z = f((0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.088_83);
+            [116.0 * y - 16.0, 500.0 * (x - y), 200.0 * (y - z)]
+        };
+        let seen = |color: Color32, sight: &[[f32; 3]; 3]| {
+            let rgb = linear(color);
+            lab(sight.map(|row| row[0] * rgb[0] + row[1] * rgb[1] + row[2] * rgb[2]))
+        };
+        SIGHTS
+            .iter()
+            .map(|sight| {
+                let (a, b) = (seen(a, sight), seen(b, sight));
+                ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+            })
+            .fold(f32::INFINITY, f32::min)
+    }
+
+    #[test]
+    fn chart_series_stay_apart() {
+        for palette in [&DARK, &LIGHT] {
+            let series = palette.chart_series;
+            // The first two are the type colour for numbers and the accent.
+            assert_eq!(series[0], palette.type_number);
+            assert_eq!(series[1], palette.accent);
+            for (index, color) in series.iter().enumerate() {
+                // Marks on the plot: WCAG 1.4.11 non-text contrast, with room.
+                assert!(
+                    contrast(*color, palette.background) >= 3.5,
+                    "series {index} on the plot: {:.2}",
+                    contrast(*color, palette.background)
+                );
+                for (other_index, other) in series.iter().enumerate().skip(index + 1) {
+                    // Told apart with every kind of colour blindness.
+                    let difference = worst_case_difference(*color, *other);
+                    assert!(
+                        difference >= 15.0,
+                        "series {index} and {other_index}: ΔE {difference:.1}"
+                    );
+                }
+            }
         }
     }
 
