@@ -47,6 +47,9 @@ pub struct Palette {
     pub success: Color32,
     /// The window close button under the pointer.
     pub close_hover: Color32,
+    /// The close icon on a `close_hover` fill: light in both themes, as
+    /// Windows draws it.
+    pub on_close_hover: Color32,
     /// Integer, float and decimal type labels.
     pub type_number: Color32,
     /// Date, time, timestamp and duration type labels.
@@ -82,6 +85,7 @@ pub const DARK: Palette = Palette {
     error: Color32::from_rgb(240, 122, 110),
     success: Color32::from_rgb(132, 190, 130),
     close_hover: Color32::from_rgb(196, 58, 48),
+    on_close_hover: Color32::from_rgb(255, 250, 242),
     type_number: Color32::from_rgb(132, 180, 228),
     type_temporal: Color32::from_rgb(198, 164, 224),
     type_bool: Color32::from_rgb(150, 204, 150),
@@ -115,6 +119,7 @@ pub const LIGHT: Palette = Palette {
     error: Color32::from_rgb(176, 40, 30),
     success: Color32::from_rgb(52, 132, 62),
     close_hover: Color32::from_rgb(196, 58, 48),
+    on_close_hover: Color32::from_rgb(255, 250, 242),
     type_number: Color32::from_rgb(30, 100, 170),
     type_temporal: Color32::from_rgb(124, 72, 166),
     type_bool: Color32::from_rgb(36, 106, 46),
@@ -191,6 +196,9 @@ pub fn success() -> Color32 {
 }
 pub fn close_hover() -> Color32 {
     palette().close_hover
+}
+pub fn on_close_hover() -> Color32 {
+    palette().on_close_hover
 }
 pub fn type_number() -> Color32 {
     palette().type_number
@@ -569,6 +577,7 @@ mod tests {
                 );
             }
             assert!(contrast(palette.on_accent, palette.accent) >= 4.5);
+            assert!(contrast(palette.on_close_hover, palette.close_hover) >= 4.5);
             assert!(contrast(palette.text, palette.selected) >= 4.5);
         }
     }
