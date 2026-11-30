@@ -46,7 +46,7 @@ Each token is a field of `Palette` (`theme::DARK`, `theme::LIGHT`), read in UI c
 ## Spacing and sizes
 
 - Spacing uses the `Spacing` scale only: `None 0`, `Xs 2`, `Sm 4`, `Md 8`, `Lg 12` px. Use `Spacing::Md.px()`, `.margin()`, `.symmetric()`, `.vec()`; never a raw number for a gap or padding.
-- Widget sizes are separate from spacing and live in `theme.rs`: top bar 40 px (`BAR_HEIGHT`), status bar 26 px (`STATUS_HEIGHT`), buttons, inputs and menu rows 26 px (`CONTROL_HEIGHT`), corner radius 4 px (`RADIUS`). Grid rows are 24 px and the header row 28 px; the custom row scrollbar is 12 px; egui scrollbars are 10 px.
+- Widget sizes are separate from spacing and live in `theme.rs`: top bar 40 px (`BAR_HEIGHT`), status bar 26 px (`STATUS_HEIGHT`), buttons, inputs and menu rows 26 px (`CONTROL_HEIGHT`), corner radius 4 px (`RADIUS`), Inspector section titles 28 px (`SECTION_ROW_HEIGHT`) and their "label  value" and list rows 20 px (`DETAIL_ROW_HEIGHT`), window buttons 44 px wide (`WINDOW_BUTTON_WIDTH`). A size used by one painted piece only is a named constant at the top of its file (for example `FACTS_WIDTH` and `JUMP_BOX_WIDTH` in `status.rs`, `TAB_ICON_SPACE` in `tabs.rs`); never a bare number in the drawing code. Grid rows are 24 px and the header row 28 px; the custom row scrollbar is 12 px; egui scrollbars are 10 px.
 - The row-number gutter is as wide as the last row number needs (44 px minimum). Numeric columns are right-aligned so digits line up.
 - The Inspector opens 280 px wide and can be dragged between 240 and 460 px.
 - Column widths are 72–480 px (`MIN_COLUMN_WIDTH`, `MAX_COLUMN_WIDTH`). `ColumnLayout` holds them: dragging a column edge in the grid, the Columns menu, Fit width and Reset all set its width, and the grid draws what it holds (`column_table_id`).
@@ -124,4 +124,4 @@ Reuse these before writing a new control. A new shared control goes in `widgets.
 
 Fix these when touching the file; do not copy them:
 
-- Some pixel sizes for painted pieces (icon boxes, the 20 px Inspector rows, the status bar's fixed right-hand width) are literals in the UI files instead of named constants.
+- None known. Add an entry here when a change leaves something that breaks the rules above.

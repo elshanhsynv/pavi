@@ -11,8 +11,6 @@ const INSPECTOR_WIDTH: f32 = 280.0;
 const INSPECTOR_WIDTHS: std::ops::RangeInclusive<f32> = 240.0..=460.0;
 /// Most height the nested-value tree takes before it scrolls.
 const TREE_HEIGHT: f32 = 260.0;
-/// Height of one line of the Row section.
-const FIELD_HEIGHT: f32 = 20.0;
 /// Most height the Row section takes before it scrolls.
 const ROW_SECTION_HEIGHT: f32 = 240.0;
 /// Narrowest the column-name part of a Row line gets.
@@ -120,16 +118,22 @@ impl PaviApp {
                 .id_salt("inspector_row")
                 .max_height(ROW_SECTION_HEIGHT)
                 .auto_shrink([false, true])
-                .show_rows(ui, FIELD_HEIGHT, view.fields.len(), |ui, range| {
-                    for column in range {
-                        let (name, batch_column) = &view.fields[column];
-                        let value = view.batch.column(*batch_column);
-                        let text = format_cell_with_limit(value.as_ref(), view.offset, CELL_LIMIT);
-                        if field_row(ui, name, &text, selected == Some(column)).clicked() {
-                            select_field = Some((view.row, column));
+                .show_rows(
+                    ui,
+                    theme::DETAIL_ROW_HEIGHT,
+                    view.fields.len(),
+                    |ui, range| {
+                        for column in range {
+                            let (name, batch_column) = &view.fields[column];
+                            let value = view.batch.column(*batch_column);
+                            let text =
+                                format_cell_with_limit(value.as_ref(), view.offset, CELL_LIMIT);
+                            if field_row(ui, name, &text, selected == Some(column)).clicked() {
+                                select_field = Some((view.row, column));
+                            }
                         }
-                    }
-                });
+                    },
+                );
         });
 
         widgets::section(ui, "Column", "", true, |ui| {
@@ -211,21 +215,27 @@ impl PaviApp {
                 egui::ScrollArea::vertical()
                     .id_salt("inspector_statistics")
                     .max_height(132.0)
-                    .show_rows(ui, 20.0, column.row_group_statistics.len(), |ui, rows| {
-                        for row_group in rows {
-                            let text = column.row_group_statistics[row_group].as_ref().map_or_else(
-                                || "not stored".to_owned(),
-                                |statistics| {
-                                    format!(
-                                        "{} to {}",
-                                        statistics.min.as_deref().unwrap_or("?"),
-                                        statistics.max.as_deref().unwrap_or("?"),
-                                    )
-                                },
-                            );
-                            widgets::detail(ui, &format!("Group {row_group}"), text);
-                        }
-                    });
+                    .show_rows(
+                        ui,
+                        theme::DETAIL_ROW_HEIGHT,
+                        column.row_group_statistics.len(),
+                        |ui, rows| {
+                            for row_group in rows {
+                                let text =
+                                    column.row_group_statistics[row_group].as_ref().map_or_else(
+                                        || "not stored".to_owned(),
+                                        |statistics| {
+                                            format!(
+                                                "{} to {}",
+                                                statistics.min.as_deref().unwrap_or("?"),
+                                                statistics.max.as_deref().unwrap_or("?"),
+                                            )
+                                        },
+                                    );
+                                widgets::detail(ui, &format!("Group {row_group}"), text);
+                            }
+                        },
+                    );
             }
         });
 
@@ -324,35 +334,40 @@ impl PaviApp {
                     .id_salt("schema_rows")
                     .max_height(260.0)
                     .auto_shrink([false, true])
-                    .show_rows(ui, 20.0, metadata.columns().len(), |ui, rows| {
-                        for index in rows {
-                            let column = &metadata.columns()[index];
-                            let (rect, response) = ui.allocate_exact_size(
-                                egui::vec2(ui.available_width(), 20.0),
-                                egui::Sense::hover(),
-                            );
-                            let label = type_label(&column.data_type);
-                            let kind = ui.painter_at(rect).text(
-                                rect.right_center(),
-                                egui::Align2::RIGHT_CENTER,
-                                &label,
-                                theme::small(),
-                                type_color(&column.data_type),
-                            );
-                            ui.painter_at(rect.with_max_x(kind.left() - Spacing::Md.px()))
-                                .text(
-                                    rect.left_center(),
-                                    egui::Align2::LEFT_CENTER,
-                                    &column.name,
-                                    theme::body(),
-                                    theme::text(),
+                    .show_rows(
+                        ui,
+                        theme::DETAIL_ROW_HEIGHT,
+                        metadata.columns().len(),
+                        |ui, rows| {
+                            for index in rows {
+                                let column = &metadata.columns()[index];
+                                let (rect, response) = ui.allocate_exact_size(
+                                    egui::vec2(ui.available_width(), theme::DETAIL_ROW_HEIGHT),
+                                    egui::Sense::hover(),
                                 );
-                            response.on_hover_text(nested_schema_preview(
-                                &column.name,
-                                &column.data_type,
-                            ));
-                        }
-                    });
+                                let label = type_label(&column.data_type);
+                                let kind = ui.painter_at(rect).text(
+                                    rect.right_center(),
+                                    egui::Align2::RIGHT_CENTER,
+                                    &label,
+                                    theme::small(),
+                                    type_color(&column.data_type),
+                                );
+                                ui.painter_at(rect.with_max_x(kind.left() - Spacing::Md.px()))
+                                    .text(
+                                        rect.left_center(),
+                                        egui::Align2::LEFT_CENTER,
+                                        &column.name,
+                                        theme::body(),
+                                        theme::text(),
+                                    );
+                                response.on_hover_text(nested_schema_preview(
+                                    &column.name,
+                                    &column.data_type,
+                                ));
+                            }
+                        },
+                    );
             },
         );
 
@@ -365,20 +380,27 @@ impl PaviApp {
                 egui::ScrollArea::vertical()
                     .id_salt("inspector_row_groups")
                     .max_height(180.0)
-                    .show_rows(ui, 20.0, metadata.row_groups.len(), |ui, rows| {
-                        for index in rows {
-                            let group = &metadata.row_groups[index];
-                            widgets::detail(
-                                ui,
-                                &format!("Group {}", group.index),
-                                format!(
-                                    "rows {}–{}",
-                                    theme::number(group.first_row + 1),
-                                    theme::number(group.first_row.saturating_add(group.row_count)),
-                                ),
-                            );
-                        }
-                    });
+                    .show_rows(
+                        ui,
+                        theme::DETAIL_ROW_HEIGHT,
+                        metadata.row_groups.len(),
+                        |ui, rows| {
+                            for index in rows {
+                                let group = &metadata.row_groups[index];
+                                widgets::detail(
+                                    ui,
+                                    &format!("Group {}", group.index),
+                                    format!(
+                                        "rows {}–{}",
+                                        theme::number(group.first_row + 1),
+                                        theme::number(
+                                            group.first_row.saturating_add(group.row_count)
+                                        ),
+                                    ),
+                                );
+                            }
+                        },
+                    );
             },
         );
 
@@ -464,7 +486,7 @@ fn value_tree_ui(
 /// One "column  value" line of the Row section; click it to select that cell.
 fn field_row(ui: &mut egui::Ui, name: &str, value: &str, selected: bool) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), FIELD_HEIGHT),
+        egui::vec2(ui.available_width(), theme::DETAIL_ROW_HEIGHT),
         egui::Sense::click(),
     );
     response.widget_info(|| {

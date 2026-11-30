@@ -26,6 +26,15 @@ pub enum Icon {
 }
 
 const ICON_STROKE: f32 = 1.3;
+/// Room for the icon in a primary button, before its label.
+const PRIMARY_ICON_SLOT: f32 = 20.0;
+/// A top-bar divider: its slot's width and the line's height.
+const DIVIDER_SIZE: Vec2 = Vec2::new(9.0, 16.0);
+/// Where a section's chevron and title sit, from the row's left edge.
+const SECTION_CHEVRON_X: f32 = 14.0;
+const SECTION_TITLE_X: f32 = 26.0;
+/// Width of the label in a "label  value" row.
+const DETAIL_LABEL_WIDTH: f32 = 88.0;
 
 /// How often the app redraws while it only waits on background work (a scan,
 /// a sort, an export, a profile) with a spinner or progress text to show:
@@ -497,7 +506,7 @@ pub fn segmented<T: Copy + PartialEq>(
 
 /// A thin vertical rule between groups of bar controls.
 pub fn divider(ui: &mut egui::Ui) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(9.0, 16.0), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(DIVIDER_SIZE, egui::Sense::hover());
     ui.painter().vline(
         rect.center().x,
         rect.y_range(),
@@ -507,8 +516,10 @@ pub fn divider(ui: &mut egui::Ui) {
 
 /// Minimize, maximize or close, drawn into the top bar.
 pub fn window_button(ui: &mut egui::Ui, glyph: Icon, label: &str, danger: bool) -> Response {
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(44.0, theme::BAR_HEIGHT), egui::Sense::click());
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(theme::WINDOW_BUTTON_WIDTH, theme::BAR_HEIGHT),
+        egui::Sense::click(),
+    );
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
     let hovered = response.hovered();
     if hovered {
@@ -538,7 +549,11 @@ pub fn window_button(ui: &mut egui::Ui, glyph: Icon, label: &str, danger: bool) 
 /// The one filled button per view: the main action.
 pub fn primary_button(ui: &mut egui::Ui, glyph: Option<Icon>, label: &str) -> Response {
     let text = elided(ui, label, theme::strong(13.0), theme::on_accent(), 240.0);
-    let icon_width = if glyph.is_some() { 20.0 } else { 0.0 };
+    let icon_width = if glyph.is_some() {
+        PRIMARY_ICON_SLOT
+    } else {
+        0.0
+    };
     let (rect, response) = ui.allocate_exact_size(
         egui::vec2(
             text.size().x + icon_width + Spacing::Lg.px() * 2.0,
@@ -585,8 +600,10 @@ pub fn section(
 ) {
     let id = ui.make_persistent_id(("section", title));
     let mut open = ui.data_mut(|data| data.get_temp::<bool>(id).unwrap_or(default_open));
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), egui::Sense::click());
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), theme::SECTION_ROW_HEIGHT),
+        egui::Sense::click(),
+    );
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::CollapsingHeader, ui.is_enabled(), title)
     });
@@ -595,12 +612,12 @@ pub fn section(
     }
     chevron(
         ui,
-        egui::pos2(rect.left() + 14.0, rect.center().y),
+        egui::pos2(rect.left() + SECTION_CHEVRON_X, rect.center().y),
         open,
         theme::muted(),
     );
     ui.painter().text(
-        egui::pos2(rect.left() + 26.0, rect.center().y),
+        egui::pos2(rect.left() + SECTION_TITLE_X, rect.center().y),
         egui::Align2::LEFT_CENTER,
         title,
         theme::strong(12.5),
@@ -629,7 +646,7 @@ pub fn section(
             })
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing = Spacing::Sm.vec(Spacing::Xs);
-                ui.spacing_mut().interact_size.y = 20.0;
+                ui.spacing_mut().interact_size.y = theme::DETAIL_ROW_HEIGHT;
                 body(ui);
             });
     }
@@ -646,7 +663,10 @@ pub fn section(
 pub fn detail(ui: &mut egui::Ui, label: &str, value: impl Into<String>) {
     let value = value.into();
     ui.horizontal(|ui| {
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(88.0, 20.0), egui::Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(
+            egui::vec2(DETAIL_LABEL_WIDTH, theme::DETAIL_ROW_HEIGHT),
+            egui::Sense::hover(),
+        );
         ui.painter().text(
             rect.left_center(),
             egui::Align2::LEFT_CENTER,

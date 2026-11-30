@@ -20,6 +20,18 @@ pub struct SelectionSummary {
 
 /// Characters of the selected column's name shown in the status bar.
 const COLUMN_NAME_CHARS: usize = 32;
+/// Width kept on the right for the selection, the file facts and Go to row.
+const FACTS_WIDTH: f32 = 560.0;
+/// The message never gets narrower than this.
+const MESSAGE_MIN_WIDTH: f32 = 60.0;
+/// The Go to row box.
+const JUMP_BOX_WIDTH: f32 = 96.0;
+/// Height of the Go to row box and other controls in the bar.
+const STATUS_CONTROL_HEIGHT: f32 = 20.0;
+/// The status dot: its box and radius; the spinner that replaces it.
+const DOT_BOX: f32 = 8.0;
+const DOT_RADIUS: f32 = 3.5;
+const SPINNER_SIZE: f32 = 11.0;
 
 pub struct StatusBar<'a> {
     pub status: &'a str,
@@ -57,16 +69,16 @@ pub fn show(ctx: &egui::Context, status: StatusBar<'_>) -> bool {
         .show(ctx, |ui| {
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = Spacing::Md.px();
-                ui.spacing_mut().interact_size.y = 20.0;
+                ui.spacing_mut().interact_size.y = STATUS_CONTROL_HEIGHT;
                 let small = |text: String| RichText::new(text).font(theme::small());
                 if status.activity.is_some() {
-                    widgets::spinner(ui, Some(11.0));
+                    widgets::spinner(ui, Some(SPINNER_SIZE));
                 } else {
                     let (rect, _) =
-                        ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+                        ui.allocate_exact_size(egui::Vec2::splat(DOT_BOX), egui::Sense::hover());
                     ui.painter().circle_filled(
                         rect.center(),
-                        3.5,
+                        DOT_RADIUS,
                         if status.has_error {
                             theme::error()
                         } else {
@@ -92,10 +104,14 @@ pub fn show(ctx: &egui::Context, status: StatusBar<'_>) -> bool {
                     ui.label(small(percent(progress)).color(theme::text()))
                         .on_hover_text("Share of the file scanned, or of the joins done, so far");
                 }
-                let right_width = if status.dataset.is_some() { 560.0 } else { 0.0 };
+                let right_width = if status.dataset.is_some() {
+                    FACTS_WIDTH
+                } else {
+                    0.0
+                };
                 ui.allocate_ui_with_layout(
                     egui::vec2(
-                        (ui.available_width() - right_width).max(60.0),
+                        (ui.available_width() - right_width).max(MESSAGE_MIN_WIDTH),
                         theme::STATUS_HEIGHT,
                     ),
                     Layout::left_to_right(Align::Center),
@@ -118,7 +134,7 @@ pub fn show(ctx: &egui::Context, status: StatusBar<'_>) -> bool {
                     let response = ui.add(
                         egui::TextEdit::singleline(status.jump_input)
                             .id(jump_box_id())
-                            .desired_width(96.0)
+                            .desired_width(JUMP_BOX_WIDTH)
                             .font(theme::small())
                             .vertical_align(Align::Center)
                             .margin(Spacing::Sm.symmetric(Spacing::None))
