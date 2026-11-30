@@ -10,6 +10,8 @@ const TAB_MAX_WIDTH: f32 = 220.0;
 const TAB_MIN_WIDTH: f32 = 96.0;
 /// Side of a tab's close button.
 const CLOSE_SIZE: f32 = 18.0;
+/// Room for a tab's icon, before its name.
+const TAB_ICON_SPACE: f32 = 22.0;
 
 /// What the user did in the tab strip this frame.
 enum TabAction {
@@ -104,7 +106,7 @@ impl PaviApp {
 /// it. Returns its rectangle, what was chosen, and whether it is being dragged.
 fn tab(ui: &mut egui::Ui, index: usize, label: &TabLabel) -> (egui::Rect, Option<TabAction>, bool) {
     let height = theme::TAB_BAR_HEIGHT;
-    let icon_space = 22.0;
+    let icon_space = TAB_ICON_SPACE;
     let text_color = if label.active {
         theme::text()
     } else {

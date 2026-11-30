@@ -258,6 +258,12 @@ pub const CONTROL_HEIGHT: f32 = 26.0;
 pub const RESIZE_BORDER: f32 = 5.0;
 /// Corner radius of controls and popups.
 pub const RADIUS: u8 = 4;
+/// The title row of a collapsible Inspector section.
+pub const SECTION_ROW_HEIGHT: f32 = 28.0;
+/// "Label  value" rows and list rows in the Inspector.
+pub const DETAIL_ROW_HEIGHT: f32 = 20.0;
+/// The minimize, maximize and close buttons in the top bar.
+pub const WINDOW_BUTTON_WIDTH: f32 = 44.0;
 
 /// Font family for semibold text. Always registered by `apply`.
 const STRONG_FAMILY: &str = "strong";

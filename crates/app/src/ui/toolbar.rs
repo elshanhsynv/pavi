@@ -14,6 +14,8 @@ const COMPACT_BAR_WIDTH: f32 = 1_100.0;
 const FILE_LABEL_CHARS: usize = 36;
 /// Characters of a recent file's folder shown in the file menu.
 const FOLDER_HINT_CHARS: usize = 26;
+/// The box the PAVI mark is painted in, at the left of the top bar.
+const MARK_SIZE: f32 = 24.0;
 
 impl PaviApp {
     /// The one bar above the data: file, workspace, filter, tools, window controls.
@@ -47,7 +49,7 @@ impl PaviApp {
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = Spacing::Xs.px();
                     let (mark, _) =
-                        ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::hover());
+                        ui.allocate_exact_size(egui::Vec2::splat(MARK_SIZE), egui::Sense::hover());
                     widgets::logo(ui, mark.center(), 1.0);
                     self.file_menu(ui);
                     widgets::divider(ui);
