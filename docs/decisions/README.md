@@ -54,3 +54,4 @@ What gets easier, what gets harder, what we must keep doing because of this.
 | [0026](0026-summary-charts.md) | Charts summarize every row by a group (counts, sums, averages, date periods, top N with Other), through the grid's filter |
 | [0027](0027-point-and-click-filters.md) | Point-and-click filters: a column's values to tick, ranges, date presets and text tests in a dialog; chips for the filter's parts; `starts with` / `ends with`; column-name suggestions |
 | [0028](0028-summarize-and-pivot.md) | The Summarize dialog groups rows and spreads a column across (a pivot), written as SQL and run in the SQL workspace, through the grid's filter |
+| [0029](0029-selection-totals-and-column-analysis.md) | The status bar adds up selected numbers; a number column's menu writes share of total, running total, change and rank as window queries |

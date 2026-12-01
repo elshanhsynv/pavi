@@ -462,7 +462,7 @@ fn label_type(data_type: &DataType) -> bool {
     clippy::cast_lossless,
     reason = "one macro reads every numeric type as f64; From doesn't cover the 64-bit ones"
 )]
-fn numeric(array: &ArrayRef, row: usize) -> Result<Option<f64>> {
+pub(crate) fn numeric(array: &ArrayRef, row: usize) -> Result<Option<f64>> {
     if array.is_null(row) {
         return Ok(None);
     }
