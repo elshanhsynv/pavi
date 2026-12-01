@@ -4422,6 +4422,198 @@ fn a_formula_adds_a_column_through_the_grid_filter_and_sort() {
     assert_eq!(rows[9], "2024-03-31,r15,90,30");
 }
 
+/// Runs what a frame does after its actions: waits for the grid, then takes
+/// its view into the undo history.
+fn settle(app: &mut PaviApp) {
+    poll_until_idle(app);
+    app.observe_view();
+}
+
+#[test]
+fn undo_and_redo_go_back_and_forth_through_the_view() {
+    let (_directory, source, path) = sales();
+    let mut app = make_app(source, path);
+    settle(&mut app);
+    assert!(!app.can_undo_view());
+
+    app.filter_input = "amount >= 50".to_owned();
+    app.apply_filter();
+    settle(&mut app);
+    app.apply_sort(vec![SortSpec::new(
+        2,
+        SortDirection::Descending,
+        NullOrder::Last,
+    )]);
+    settle(&mut app);
+    app.column_layout.set_hidden(1, true);
+    app.apply_column_layout_change();
+    settle(&mut app);
+    // Widths are not steps.
+    app.column_layout.set_width(0, 300.0);
+    settle(&mut app);
+    let full = app.grid_view().unwrap();
+    assert_eq!(full.filter, "amount >= 50");
+    assert_eq!(full.hidden, ["region"]);
+    // Two of three columns shown.
+    assert_eq!(app.grid.columns, 2);
+
+    // Back one step at a time.
+    assert_eq!(
+        app.view_history.undo_label().as_deref(),
+        Some("hiding columns")
+    );
+    app.undo_view();
+    assert_eq!(app.status, "Undid hiding columns");
+    settle(&mut app);
+    assert!(app.grid_view().unwrap().hidden.is_empty());
+    assert_eq!(grid_rows(&app)[0], "2024-04-09,null,99");
+    app.undo_view();
+    settle(&mut app);
+    assert!(app.grid_view().unwrap().sort.is_empty());
+    assert_eq!(grid_rows(&app)[0], "2024-02-20,r00,50");
+    app.undo_view();
+    settle(&mut app);
+    assert!(app.grid_view().unwrap().is_plain());
+    assert!(app.filtered.is_none());
+    assert_eq!(app.grid.rows, 100);
+    assert!(!app.can_undo_view());
+    app.undo_view();
+    assert_eq!(app.status, "Nothing to undo");
+    // The width set on the way stays.
+    assert_eq!(app.column_layout.width(0, 0.0), 300.0);
+
+    // And forward again, with Ctrl+Y.
+    let ctx = egui::Context::default();
+    for _ in 0..3 {
+        let _ = ctx.run(ctrl_key(egui::Key::Y, false), |ctx| {
+            app.handle_global_shortcuts(ctx)
+        });
+        settle(&mut app);
+    }
+    assert_eq!(app.grid_view(), Some(full.clone()));
+    // Two of three columns shown.
+    assert_eq!(app.grid.columns, 2);
+
+    // Ctrl+Z goes back; something new drops what was undone.
+    let _ = ctx.run(ctrl_key(egui::Key::Z, false), |ctx| {
+        app.handle_global_shortcuts(ctx)
+    });
+    settle(&mut app);
+    assert!(app.grid_view().unwrap().hidden.is_empty());
+    app.column_layout.set_pinned(1);
+    app.apply_column_layout_change();
+    settle(&mut app);
+    app.redo_view();
+    assert_eq!(app.status, "Nothing to redo");
+
+    // A SQL result is not a step: Undo goes back to the grid's view.
+    let before = app.grid_view().unwrap();
+    app.sql_input = "SELECT region FROM dataset".to_owned();
+    app.run_sql();
+    settle(&mut app);
+    assert_eq!(app.grid_view(), None);
+    assert!(app.can_undo_view());
+    app.undo_view();
+    settle(&mut app);
+    assert_eq!(app.workspace, Workspace::Grid);
+    assert_eq!(app.grid_view(), Some(before));
+    assert_eq!(
+        app.view_history.undo_label().as_deref(),
+        Some("pinning columns")
+    );
+}
+
+#[test]
+fn steps_come_off_one_at_a_time_and_views_are_saved() {
+    let (_directory, source, path) = sales();
+    let mut app = make_app(source, path);
+    settle(&mut app);
+    app.filter_input = "amount >= 50 AND region starts with r1".to_owned();
+    app.apply_filter();
+    settle(&mut app);
+    app.apply_sort(vec![SortSpec::new(
+        2,
+        SortDirection::Descending,
+        NullOrder::Last,
+    )]);
+    settle(&mut app);
+    app.column_layout.set_pinned(1);
+    app.apply_column_layout_change();
+    settle(&mut app);
+    let view = app.grid_view().unwrap();
+    let labels = crate::view::steps(&view)
+        .into_iter()
+        .map(|step| step.label)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        labels,
+        [
+            "Keep rows where amount >= 50",
+            "Keep rows where region starts with r1",
+            "Sort by amount descending",
+            "Pin the first column",
+        ]
+    );
+
+    // One step off: the rest stays, and it can be undone.
+    app.apply_grid_view(&crate::view::without(
+        &view,
+        crate::view::StepKind::FilterPart(0),
+    ));
+    settle(&mut app);
+    let fewer = app.grid_view().unwrap();
+    assert_eq!(fewer.filter, "region starts with r1");
+    assert_eq!(fewer.sort, view.sort);
+    assert_eq!(fewer.pinned, 1);
+    assert_eq!(grid_rows(&app)[0], "2024-04-04,r19,94");
+    app.undo_view();
+    settle(&mut app);
+    assert_eq!(app.grid_view(), Some(view.clone()));
+
+    // Saved under a name, then shown again after every step is gone.
+    app.saved_view_name = "Top r1x".to_owned();
+    app.save_grid_view();
+    assert_eq!(app.status, "Saved the view \"Top r1x\"");
+    assert_eq!(app.session.saved_views.len(), 1);
+    app.apply_grid_view(&crate::session::GridView::default());
+    settle(&mut app);
+    assert!(app.grid_view().unwrap().is_plain());
+    app.saved_view_name = "Nothing".to_owned();
+    app.save_grid_view();
+    assert!(app.status.contains("nothing to save"), "{}", app.status);
+    app.apply_saved_view(0);
+    assert_eq!(app.status, "Showing the view \"Top r1x\"");
+    settle(&mut app);
+    assert_eq!(app.grid_view(), Some(view.clone()));
+
+    // A view naming columns this file lacks shows what it can.
+    let mut other = view;
+    other.filter.clear();
+    other.hidden = vec!["missing".to_owned()];
+    other.sort.push(crate::session::SavedSortKey {
+        column: "gone".to_owned(),
+        descending: false,
+    });
+    app.session.save_view("Other file", &other).unwrap();
+    let index = app
+        .session
+        .saved_views
+        .iter()
+        .position(|saved| saved.name == "Other file")
+        .unwrap();
+    app.apply_saved_view(index);
+    assert!(
+        app.status.contains("2 of its columns aren't in this file"),
+        "{}",
+        app.status
+    );
+    settle(&mut app);
+    let shown = app.grid_view().unwrap();
+    assert_eq!(shown.filter, "");
+    assert!(shown.hidden.is_empty());
+    assert_eq!(shown.sort.len(), 1);
+}
+
 #[test]
 fn ordered_analyses_ask_for_an_order() {
     let (_directory, source, path) = source(8);

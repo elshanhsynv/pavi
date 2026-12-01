@@ -94,6 +94,9 @@ pub struct ColumnLayout {
     /// Number formats of source columns; a column without one shows its values
     /// as they are.
     number_formats: std::collections::BTreeMap<usize, parquet_reader::NumberFormat>,
+    /// Counts changes to what is shown (not widths), so the undo history
+    /// looks at the layout only when it changed (ADR 0031).
+    revision: u64,
 }
 
 impl ColumnLayout {
@@ -105,9 +108,15 @@ impl ColumnLayout {
             visible: Vec::new(),
             pinned: 0,
             number_formats: std::collections::BTreeMap::new(),
+            revision: 0,
         };
         layout.rebuild_visible();
         layout
+    }
+
+    /// Changes so far to what is shown; widths don't count.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     pub fn visible(&self) -> &[usize] {
@@ -154,7 +163,9 @@ impl ColumnLayout {
     }
 
     pub fn reset(&mut self, width: f32) {
+        let revision = self.revision.wrapping_add(1);
         *self = Self::new(self.order.len(), width);
+        self.revision = revision;
     }
 
     pub fn width(&self, source: usize, fallback: f32) -> f32 {
@@ -174,6 +185,7 @@ impl ColumnLayout {
 
     pub fn set_pinned(&mut self, count: usize) {
         self.pinned = count;
+        self.revision = self.revision.wrapping_add(1);
     }
 
     pub fn order(&self) -> &[usize] {
@@ -195,6 +207,7 @@ impl ColumnLayout {
         } else {
             self.number_formats.insert(source, format);
         }
+        self.revision = self.revision.wrapping_add(1);
     }
 
     pub fn number_formats(
@@ -228,6 +241,7 @@ impl ColumnLayout {
     }
 
     fn rebuild_visible(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
         self.visible = self
             .order
             .iter()

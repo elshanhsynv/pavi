@@ -37,6 +37,8 @@ pub(crate) const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
             ("Home / End", "First / last row"),
             ("Shift+click, Shift+arrows", "Select a range"),
             ("Ctrl+C", "Copy the selection"),
+            ("Ctrl+Z", "Undo a filter, sort or column change"),
+            ("Ctrl+Y / Ctrl+Shift+Z", "Redo it"),
             ("Ctrl+G", "Go to row"),
             ("Ctrl+F", "Filter"),
             ("Ctrl+Shift+F", "Find in the file"),

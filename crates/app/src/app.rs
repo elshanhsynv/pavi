@@ -168,6 +168,12 @@ pub(crate) struct PaviApp {
     summarize: crate::summarize::SummarizeState,
     /// The Add column dialog (ADR 0030).
     formula: crate::formula::FormulaState,
+    /// The tab's views, to undo and redo (ADR 0031).
+    view_history: crate::view::ViewHistory,
+    /// The name typed in the Steps menu for a view to save.
+    saved_view_name: String,
+    /// The saved view whose × was clicked, asking whether to delete it.
+    confirm_delete_view: Option<String>,
     /// The totals of the last selection added up, while it stays the same.
     selection_totals: Option<(
         crate::state::SelectionRange,
@@ -435,6 +441,9 @@ impl PaviApp {
             column_filter: None,
             summarize: crate::summarize::SummarizeState::default(),
             formula: crate::formula::FormulaState::default(),
+            view_history: crate::view::ViewHistory::default(),
+            saved_view_name: String::new(),
+            confirm_delete_view: None,
             selection_totals: None,
             filter_suggestions_hovered: false,
             session_store,
@@ -644,6 +653,18 @@ impl PaviApp {
         let command = ctx.input(|input| input.modifiers.command);
         if !command {
             return;
+        }
+        // Undo and redo of the grid's view; a text box keeps its own.
+        if self.dataset.is_some() && !ctx.wants_keyboard_input() {
+            if find_key(
+                egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                egui::Key::Z,
+            ) || find_key(egui::Modifiers::COMMAND, egui::Key::Y)
+            {
+                self.redo_view();
+            } else if find_key(egui::Modifiers::COMMAND, egui::Key::Z) {
+                self.undo_view();
+            }
         }
         if find_key(
             egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
@@ -944,6 +965,7 @@ impl PaviApp {
         self.summarize.cancel();
         self.summarize = crate::summarize::SummarizeState::default();
         self.formula = crate::formula::FormulaState::default();
+        self.view_history = crate::view::ViewHistory::default();
         self.cancel_tab_work();
         self.pending_view = None;
         self.show_safe_full_selection = false;
@@ -3232,6 +3254,7 @@ impl eframe::App for PaviApp {
         self.show_column_filter_window(ctx);
         self.show_summarize_window(ctx);
         self.show_formula_window(ctx);
+        self.observe_view();
         self.show_file_profile_window(ctx);
         self.show_compare_window(ctx);
         self.show_import_window(ctx);

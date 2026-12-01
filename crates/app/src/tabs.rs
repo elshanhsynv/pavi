@@ -55,6 +55,7 @@ pub(super) struct TabState {
     file_watch: watch::FileWatch,
     failed_path: Option<PathBuf>,
     pending_view: Option<TabView>,
+    view_history: crate::view::ViewHistory,
 }
 
 impl TabState {
@@ -100,6 +101,7 @@ impl TabState {
             file_watch: watch::FileWatch::default(),
             failed_path: None,
             pending_view: None,
+            view_history: crate::view::ViewHistory::default(),
         }
     }
 
@@ -209,6 +211,7 @@ impl PaviApp {
         swap(&mut self.find, &mut tab.find);
         swap(&mut self.filtered, &mut tab.filtered);
         swap(&mut self.column_layout, &mut tab.column_layout);
+        swap(&mut self.view_history, &mut tab.view_history);
         swap(&mut self.column_search, &mut tab.column_search);
         swap(&mut self.jump_row_input, &mut tab.jump_row_input);
         swap(&mut self.jump_target, &mut tab.jump_target);

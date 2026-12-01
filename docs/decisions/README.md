@@ -56,3 +56,4 @@ What gets easier, what gets harder, what we must keep doing because of this.
 | [0028](0028-summarize-and-pivot.md) | The Summarize dialog groups rows and spreads a column across (a pivot), written as SQL and run in the SQL workspace, through the grid's filter |
 | [0029](0029-selection-totals-and-column-analysis.md) | The status bar adds up selected numbers; a number column's menu writes share of total, running total, change and rank as window queries |
 | [0030](0030-add-a-column-with-a-formula.md) | A dialog adds a column from a formula, checked as it is typed and run as SQL; calculations gain LEFT, RIGHT, IF, NULLIF, FLOOR, CEIL, GREATEST, LEAST, POWER, SQRT, POSITION, LTRIM, RTRIM, month and weekday names and STRFTIME |
+| [0031](0031-steps-undo-and-saved-views.md) | Ctrl+Z / Ctrl+Y undo and redo filters, sorts and column changes per tab; a Steps menu lists what the view applies, each with a ×, and saves views by name |

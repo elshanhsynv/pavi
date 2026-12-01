@@ -165,6 +165,13 @@ sequenceDiagram
     Q-->>UI: batches one per poll → 8-batch window
 ```
 
+## 4.4a Undo, steps and saved views (ADR 0031)
+
+1. At the end of each frame `observe_view` compares `(grid.generation, column_layout.revision())` with the last pair seen (`ViewHistory::changed`). Only when it differs does `grid_view` build a `session::GridView`: the active filter's text, the sort keys, the order, hidden and pinned columns, and the number formats, by name. A SQL result gives `None`, which is not a step. `ViewHistory::observe` pushes the previous view when the new one differs (at most `MAX_UNDO_STEPS`) and clears what was undone.
+2. Ctrl+Z / Ctrl+Y (`handle_global_shortcuts`, only while `!wants_keyboard_input()`) or the Steps menu call `undo_view` / `redo_view`. These take the target from the history and call `apply_grid_view`, then `settle_view`, which records the view shown and the new key so the change is not a new step. From a SQL result, Undo applies the history's current view.
+3. `apply_grid_view` restores the column layout by name (`ColumnLayout::restore`, `set_pinned`, number formats; widths kept) through `apply_column_layout_change`. It changes the filter (`apply_filter`, or `show_file_rows` for none) and sort (`apply_sort` / `clear_sort`) only where they differ from what is shown, so undoing a column change reads nothing.
+4. The Steps menu (`ui/steps.rs`) lists `view::steps(view)`. A × applies `view::without(view, kind)`, and saved views apply their `GridView`. Both go through `apply_grid_view` as ordinary steps. `SessionState::save_view` keeps views in `saved_views`.
+
 ## 4.5 SQL (SQL workspace) and aggregates
 
 0. **Summarize** (ADR 0028): the dialog (`ui/summarize.rs`) builds a `SummarizeConfig`. `run_summarize` turns the grid's filter into a `WHERE` (`summarize::filter_sql`; none for `* contains`). With a pivot it first runs `pivot_values_sql` (the pivot column's values as text, largest first, `LIMIT 21`), collected by `poll_summarize`. `SummarizeConfig::sql` then writes the `GROUP BY` (one `AGG(CASE WHEN CAST(col AS VARCHAR) = 'v' …)` per pivot value, Other, Total) into `sql_input` and calls `run_sql`, so the summary is an ordinary SQL result.

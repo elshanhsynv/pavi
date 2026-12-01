@@ -11,6 +11,7 @@ pub mod shortcuts;
 pub mod spacing;
 pub mod sql;
 pub mod status;
+pub mod steps;
 pub mod summarize;
 pub mod tabs;
 pub mod theme;
