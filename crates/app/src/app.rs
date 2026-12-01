@@ -1832,6 +1832,12 @@ impl PaviApp {
         let mut status = None;
         let mut sql_history = None;
         let mut retry_jump = None;
+        // A saved view's result says which view it is.
+        let view = filtered
+            .view
+            .as_deref()
+            .map(|name| format!("View \"{name}\" · "))
+            .unwrap_or_default();
         if let Some(count) = &mut filtered.count {
             count.poll();
         }
@@ -1886,10 +1892,10 @@ impl PaviApp {
                     filtered.execution = None;
                     filtered.finished = true;
                     status = Some(if filtered.received_rows() == 0 {
-                        filtered.kind.empty_message().to_string()
+                        format!("{view}{}", filtered.kind.empty_message())
                     } else {
                         format!(
-                            "{} result: {} rows",
+                            "{view}{} result: {} rows",
                             filtered.kind.label(),
                             ui::theme::number(filtered.received_rows())
                         )
@@ -1904,7 +1910,7 @@ impl PaviApp {
                     if filtered.rows == 0 && filtered.pending_jump.is_none() {
                         // The scan-time message ("Sorting …") is no longer true.
                         status = Some(format!(
-                            "{} result ready; more rows load as you scroll",
+                            "{view}{} result ready; more rows load as you scroll",
                             filtered.kind.label()
                         ));
                     }

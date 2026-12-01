@@ -21,5 +21,14 @@ A spreadsheet user adds a column by typing a formula such as `=B2*C2` or `=LEFT(
 
 ## Consequences
 - Common spreadsheet formulas can be written as formulas, without SQL around them. The query stays in the editor to change, save or learn from.
-- A second added column is written in the SQL editor for now, since the dialog works on the file's own columns. Steps that build on each other are a later change.
 - `LEFT` and `RIGHT` are now functions, so a query that used them as unknown-function examples gets a different message.
+
+## Later: added columns build on each other
+- **When it applies:** while the grid shows the query the dialog wrote, and the SQL editor still holds it unchanged, the next formula can use the columns added before. They appear in its Columns menu and its check.
+  - **What ends it:** running other SQL, editing the query, a filter or another file. The next formula then starts from the file again.
+  - **By hand:** "Start from the file" does the same.
+- **How it's written:** each added column becomes a `WITH` step (`added_1`, `added_2`, …) reading the step before. The first step keeps the grid's filter as its `WHERE`, and the outermost `SELECT` keeps the grid's sort.
+  - Each step's rows are written to a temporary table, so stacking costs one pass per column, the same as adding them one at a time.
+  - At most 8 columns can be stacked (`formula::MAX_ADDED_COLUMNS`), below `WITH`'s 16 names.
+- **Per tab:** the dialog's state, added columns included, now belongs to the tab.
+

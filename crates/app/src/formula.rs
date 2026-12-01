@@ -3,7 +3,7 @@
 //! shows every column plus the new one.
 
 use anyhow::{Result, bail};
-use arrow_schema::{DataType, Schema};
+use arrow_schema::{DataType, Field, Schema};
 use parquet_reader::SortDirection;
 
 use crate::chart::quoted;
@@ -88,44 +88,108 @@ pub const FUNCTIONS: [(&str, &[(&str, &str)]); 4] = [
     ),
 ];
 
+/// Columns that can be added one on another (ADR 0030). Each is a `WITH`
+/// step whose rows are written to a temporary table, so each adds a pass.
+pub const MAX_ADDED_COLUMNS: usize = 8;
+
+/// A column the dialog added.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AddedColumn {
+    pub name: String,
+    pub formula: String,
+    pub data_type: DataType,
+}
+
+/// Columns added one on another, and the rows they were read from.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Stack {
+    pub columns: Vec<AddedColumn>,
+    /// The grid's filter (as SQL) and order when the first was added.
+    pub filter: Option<String>,
+    pub order: Vec<(String, SortDirection)>,
+    /// The query showing them: the next formula builds on them while the
+    /// SQL editor still holds it and the grid shows its result.
+    pub written: String,
+}
+
 /// The Add column dialog.
 #[derive(Debug, Default)]
 pub struct FormulaState {
     pub visible: bool,
     pub name: String,
     pub formula: String,
-    /// The last formula checked and what checking found: the result's type
-    /// in words, or what is wrong. Checked again only when it changes.
-    pub checked: Option<(String, std::result::Result<String, String>)>,
+    /// The last formula checked, with how many added columns it could use,
+    /// and its result's type or what is wrong. Checked again only when
+    /// either changes.
+    pub checked: Option<(String, usize, std::result::Result<DataType, String>)>,
     pub error: Option<String>,
+    /// Columns added before, which a new formula builds on.
+    pub stack: Option<Stack>,
 }
 
 impl FormulaState {
-    /// What the formula gives, or what is wrong with it, against `schema`.
-    pub fn check(&mut self, schema: &Schema) -> &std::result::Result<String, String> {
+    /// The columns added before that a new formula can use.
+    pub fn added(&self) -> &[AddedColumn] {
+        self.stack.as_ref().map_or(&[], |stack| &stack.columns)
+    }
+
+    /// `schema` with the columns added before after the file's.
+    pub fn schema_with_added(&self, schema: &Schema) -> Schema {
+        let mut fields = schema.fields().iter().cloned().collect::<Vec<_>>();
+        fields.extend(self.added().iter().map(|column| {
+            std::sync::Arc::new(Field::new(&column.name, column.data_type.clone(), true))
+        }));
+        Schema::new(fields)
+    }
+
+    /// The type the formula gives, or what is wrong with it, against the
+    /// file's `schema` and the columns added before.
+    pub fn check(&mut self, schema: &Schema) -> std::result::Result<DataType, String> {
+        let added = self.added().len();
         let stale = self
             .checked
             .as_ref()
-            .is_none_or(|(formula, _)| *formula != self.formula);
+            .is_none_or(|(formula, columns, _)| *formula != self.formula || *columns != added);
         if stale {
-            self.checked = None;
+            let result = if self.formula.chars().count() > MAX_FORMULA_CHARS {
+                Err(format!(
+                    "a formula has at most {MAX_FORMULA_CHARS} characters"
+                ))
+            } else {
+                pavi_query::expr::check(
+                    formula_text(&self.formula),
+                    &self.schema_with_added(schema),
+                )
+                .map_err(|error| format!("{error:#}"))
+            };
+            self.checked = Some((self.formula.clone(), added, result));
         }
-        let formula = &self.formula;
-        &self
-            .checked
-            .get_or_insert_with(|| {
-                let result = if formula.chars().count() > MAX_FORMULA_CHARS {
-                    Err(format!(
-                        "a formula has at most {MAX_FORMULA_CHARS} characters"
-                    ))
-                } else {
-                    pavi_query::expr::check(formula_text(formula), schema)
-                        .map(|data_type| type_words(&data_type))
-                        .map_err(|error| format!("{error:#}"))
-                };
-                (formula.clone(), result)
-            })
-            .1
+        self.checked
+            .as_ref()
+            .map_or_else(|| Err(String::new()), |(_, _, result)| result.clone())
+    }
+
+    /// Takes in the column just added, giving `data_type`, by the query
+    /// `written`; the first one keeps the grid's `filter` and `order`.
+    pub fn record(
+        &mut self,
+        data_type: DataType,
+        filter: Option<String>,
+        order: Vec<(String, SortDirection)>,
+        written: String,
+    ) {
+        let column = AddedColumn {
+            name: self.name.trim().to_owned(),
+            formula: formula_text(&self.formula).to_owned(),
+            data_type,
+        };
+        let stack = self.stack.get_or_insert_with(|| Stack {
+            filter,
+            order,
+            ..Stack::default()
+        });
+        stack.columns.push(column);
+        stack.written = written;
     }
 }
 
@@ -156,12 +220,15 @@ pub fn type_words(data_type: &DataType) -> String {
     }
 }
 
-/// The query: every column of `columns`, then `formula` as `name`, through
-/// the grid's `filter` (as SQL) and in the grid's `order`.
+/// The query: every column of `columns`, the columns `added` before, then
+/// `formula` as `name`, through the grid's `filter` (as SQL) and in its
+/// `order`. Each added column is a `WITH` step, so a formula can use those
+/// before it.
 pub fn sql(
     name: &str,
     formula: &str,
     columns: &[String],
+    added: &[AddedColumn],
     filter: Option<&str>,
     order: &[(String, SortDirection)],
 ) -> Result<String> {
@@ -174,29 +241,65 @@ pub fn sql(
     }
     if columns
         .iter()
+        .chain(added.iter().map(|column| &column.name))
         .any(|column| column.eq_ignore_ascii_case(name))
     {
         bail!("there is already a column named {name}; choose another name");
+    }
+    if added.len() >= MAX_ADDED_COLUMNS {
+        bail!(
+            "at most {MAX_ADDED_COLUMNS} columns can be added one on another; start again from \
+             the file"
+        );
     }
     let formula = formula_text(formula);
     if formula.is_empty() {
         bail!("write a formula, such as price * qty");
     }
-    // On a line of its own, so a `--` comment can't hide the column's name.
-    let formula = if formula.contains("--") {
-        format!("{formula}\n")
-    } else {
-        formula.to_owned()
-    };
-    let mut items = columns
+    let steps = added
         .iter()
-        .map(|column| quoted(column))
-        .collect::<Vec<_>>();
-    items.push(format!("({formula}) AS {}", quoted(name)));
-    let mut sql = format!("SELECT {}\nFROM dataset", items.join(",\n       "));
-    if let Some(filter) = filter {
-        sql.push_str(&format!("\nWHERE {filter}"));
+        .map(|column| (column.name.as_str(), column.formula.as_str()))
+        .chain(std::iter::once((name, formula)));
+    let mut shown = columns.to_vec();
+    let mut bodies = Vec::new();
+    for (index, (step_name, step_formula)) in steps.enumerate() {
+        let mut items = shown
+            .iter()
+            .map(|column| quoted(column))
+            .collect::<Vec<_>>();
+        // On a line of its own, so a `--` comment can't hide the column's name.
+        let step_formula = if step_formula.contains("--") {
+            format!("{step_formula}\n")
+        } else {
+            step_formula.to_owned()
+        };
+        items.push(format!("({step_formula}) AS {}", quoted(step_name)));
+        let from = if index == 0 {
+            "dataset".to_owned()
+        } else {
+            format!("added_{index}")
+        };
+        let mut body = format!("SELECT {}\nFROM {from}", items.join(",\n       "));
+        if index == 0
+            && let Some(filter) = filter
+        {
+            body.push_str(&format!("\nWHERE {filter}"));
+        }
+        bodies.push(body);
+        shown.push(step_name.to_owned());
     }
+    let last = bodies.pop().unwrap_or_default();
+    let mut sql = if bodies.is_empty() {
+        last
+    } else {
+        let steps = bodies
+            .iter()
+            .enumerate()
+            .map(|(index, body)| format!("added_{} AS (\n{body}\n)", index + 1))
+            .collect::<Vec<_>>()
+            .join(",\n");
+        format!("WITH {steps}\n{last}")
+    };
     if !order.is_empty() {
         let order = order
             .iter()
@@ -227,7 +330,7 @@ mod tests {
     fn writes_the_formula_as_a_query() {
         let columns = ["price".to_owned(), "qty".to_owned()];
         assert_eq!(
-            sql(" Total ", "price * qty;", &columns, None, &[]).unwrap(),
+            sql(" Total ", "price * qty;", &columns, &[], None, &[]).unwrap(),
             [
                 r#"SELECT "price","#,
                 r#"       "qty","#,
@@ -241,6 +344,7 @@ mod tests {
             "Big",
             "qty > 5 -- many",
             &columns,
+            &[],
             Some(r#""price" > 1"#),
             &order,
         )
@@ -256,7 +360,7 @@ mod tests {
             ("QTY", "qty", "already a column named QTY"),
             ("x", " ; ", "write a formula"),
         ] {
-            let error = sql(name, formula, &columns, None, &[]).unwrap_err();
+            let error = sql(name, formula, &columns, &[], None, &[]).unwrap_err();
             assert!(error.to_string().contains(message), "{error}");
         }
     }
@@ -271,26 +375,109 @@ mod tests {
             formula: "ROUND(price * 2, 1);".to_owned(),
             ..FormulaState::default()
         };
-        assert_eq!(state.check(&schema), &Ok("numbers".to_owned()));
+        assert_eq!(
+            state.check(&schema).map(|t| type_words(&t)),
+            Ok("numbers".to_owned())
+        );
         state.formula = "LEFT(name, 2)".to_owned();
-        assert_eq!(state.check(&schema), &Ok("text".to_owned()));
+        assert_eq!(
+            state.check(&schema).map(|t| type_words(&t)),
+            Ok("text".to_owned())
+        );
         state.formula = "LENGTH(name) > 3".to_owned();
-        assert_eq!(state.check(&schema), &Ok("true or false".to_owned()));
+        assert_eq!(
+            state.check(&schema).map(|t| type_words(&t)),
+            Ok("true or false".to_owned())
+        );
         state.formula = "cost * 2".to_owned();
         assert!(
             state
                 .check(&schema)
-                .as_ref()
                 .unwrap_err()
                 .contains("there is no column cost")
         );
         state.formula = "x".repeat(MAX_FORMULA_CHARS + 1);
+        assert!(state.check(&schema).unwrap_err().contains("at most"));
+    }
+
+    #[test]
+    fn stacks_added_columns_as_with_steps() {
+        let columns = ["price".to_owned(), "qty".to_owned()];
+        let schema = Schema::new(vec![
+            Field::new("price", DataType::Float64, true),
+            Field::new("qty", DataType::Int64, true),
+        ]);
+        let mut state = FormulaState {
+            name: "Total".to_owned(),
+            formula: "price * qty".to_owned(),
+            ..FormulaState::default()
+        };
+        let first = sql(
+            &state.name,
+            &state.formula,
+            &columns,
+            &[],
+            Some("qty > 1"),
+            &[],
+        )
+        .unwrap();
+        let order = vec![("qty".to_owned(), SortDirection::Descending)];
+        let data_type = state.check(&schema).unwrap();
+        state.record(data_type, Some("qty > 1".to_owned()), order.clone(), first);
+        // The next formula can use the column added before, and only then.
+        state.name = "Big".to_owned();
+        state.formula = "Total > 100".to_owned();
+        assert_eq!(state.check(&schema), Ok(DataType::Boolean));
         assert!(
-            state
-                .check(&schema)
-                .as_ref()
+            FormulaState {
+                formula: "Total > 100".to_owned(),
+                ..FormulaState::default()
+            }
+            .check(&schema)
+            .unwrap_err()
+            .contains("there is no column Total")
+        );
+        let stack = state.stack.clone().unwrap();
+        let query = sql(
+            &state.name,
+            &state.formula,
+            &columns,
+            &stack.columns,
+            stack.filter.as_deref(),
+            &stack.order,
+        )
+        .unwrap();
+        assert_eq!(
+            query,
+            [
+                "WITH added_1 AS (",
+                r#"SELECT "price","#,
+                r#"       "qty","#,
+                r#"       (price * qty) AS "Total""#,
+                "FROM dataset",
+                "WHERE qty > 1",
+                ")",
+                r#"SELECT "price","#,
+                r#"       "qty","#,
+                r#"       "Total","#,
+                r#"       (Total > 100) AS "Big""#,
+                "FROM added_1",
+                r#"ORDER BY "qty" DESC"#,
+            ]
+            .join("\n")
+        );
+        assert!(
+            sql("total", "1", &columns, &stack.columns, None, &[])
                 .unwrap_err()
-                .contains("at most")
+                .to_string()
+                .contains("already a column named total")
+        );
+        let full = vec![stack.columns[0].clone(); MAX_ADDED_COLUMNS];
+        assert!(
+            sql("x", "1", &columns, &full, None, &[])
+                .unwrap_err()
+                .to_string()
+                .contains("start again from the file")
         );
     }
 

@@ -304,6 +304,12 @@ impl PaviApp {
         if self.filter_error.is_some() {
             return;
         }
+        // The rows it reads say which view they are for.
+        if let Some(filtered) = &mut self.filtered
+            && !filtered.finished
+        {
+            filtered.view = Some(saved.name.clone());
+        }
         self.status = match missing {
             0 => format!("Showing the view \"{}\"", saved.name),
             1 => format!(

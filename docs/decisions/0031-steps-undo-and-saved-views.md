@@ -28,6 +28,7 @@ The grid's view is built up from filters, sorts and column changes: hidden, move
 
   "Remove all steps" goes back to the plain file. Taking a step away is itself a step, so it can be undone.
 - **Saved views:** the Steps menu saves the view under a name (the same name replaces it) and lists saved views. Applying one is a step; deleting one asks first.
+  - **Status:** when applying a view starts a scan, the result remembers the view's name (`FilteredGrid::view`), so the scan's messages read `View "Long delays" · Filter result: 48,985 rows` rather than replacing the view's name.
   - **Where they're kept:** in the session (`saved_views`, at most 50). Names are at most 80 characters, filters at most 16 KB, and order and hidden lists at most `MAX_LAYOUT_COLUMNS` names.
   - **Other files:** views are kept by column name, so one applies to any file. Columns the file lacks are passed over, and the status bar says how many.
 
