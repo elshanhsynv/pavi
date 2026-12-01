@@ -7,6 +7,8 @@ matches the tag as the GitHub Release notes, so write entries for users.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-01
+
 ### Added
 - An accent colour choice in the file menu, next to the theme: GNOME's nine accent colours (blue, teal, green, yellow, orange, red, pink, purple and slate) and Oak, PAVI's accent before the GNOME look. It colours selections, switched-on tools, switches, the primary button and the logo, in both themes, and is remembered between sessions.
 
@@ -267,7 +269,8 @@ First tracked version.
 - Updated zstd to fix advisories reachable from crafted Parquet files; dependency checks with `cargo deny`.
 - Worker threads survive decoder panics; inputs are fuzzed.
 
-[Unreleased]: https://github.com/elshanhsynv/pavi/compare/v0.8.1...HEAD
+[Unreleased]: https://github.com/elshanhsynv/pavi/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/elshanhsynv/pavi/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/elshanhsynv/pavi/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/elshanhsynv/pavi/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/elshanhsynv/pavi/compare/v0.7.0...v0.7.1
