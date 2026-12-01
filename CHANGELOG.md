@@ -8,6 +8,8 @@ matches the tag as the GitHub Release notes, so write entries for users.
 ## [Unreleased]
 
 ### Added
+- A column added with a formula can use the columns added before it, while their result is shown.
+- Applying a saved view names it in the status bar while its rows are read.
 - Undo and redo filters, sorts and column changes with Ctrl+Z and Ctrl+Y, per tab.
 - A Steps menu lists what the grid's view applies, each step with a × to take it away, and saves views by name to apply again, on this file or any file with the same columns.
 - Add a column with a formula, from a column's menu or the top bar: the formula is checked as you type, and the file's columns and the functions are a click away.

@@ -4373,7 +4373,7 @@ fn a_formula_adds_a_column_through_the_grid_filter_and_sort() {
     assert!(app.formula.visible);
     assert_eq!(app.formula.formula, "amount");
     let schema = app.dataset.as_ref().unwrap().source.schema();
-    assert_eq!(app.formula.check(&schema), &Ok("numbers".to_owned()));
+    assert_eq!(app.formula.check(&schema), Ok(DataType::Float64));
 
     // A name the file already has stays in the dialog.
     app.formula.name = "Region".to_owned();
@@ -4612,6 +4612,69 @@ fn steps_come_off_one_at_a_time_and_views_are_saved() {
     assert_eq!(shown.filter, "");
     assert!(shown.hidden.is_empty());
     assert_eq!(shown.sort.len(), 1);
+}
+
+#[test]
+fn added_columns_build_on_each_other() {
+    let (_directory, source, path) = sales();
+    let mut app = make_app(source, path);
+    app.filter_input = "amount >= 90".to_owned();
+    app.apply_filter();
+    poll_until_idle(&mut app);
+    let add = |app: &mut PaviApp, name: &str, formula: &str| {
+        app.open_formula(None);
+        app.formula.name = name.to_owned();
+        app.formula.formula = formula.to_owned();
+        app.run_formula();
+        assert_eq!(app.formula.error, None);
+        poll_until_idle(app);
+        assert_eq!(app.sql_error, None, "{}", app.sql_input);
+    };
+    add(&mut app, "Double", "amount * 2");
+    // The second uses the first, and keeps the first one's filter.
+    app.open_formula(None);
+    assert_eq!(app.formula.added().len(), 1);
+    add(&mut app, "Big", "IF(Double > 190, 'yes', 'no')");
+    assert!(
+        app.sql_input.starts_with("WITH added_1 AS ("),
+        "{}",
+        app.sql_input
+    );
+    let rows = grid_rows(&app);
+    assert_eq!(rows.len(), 10);
+    assert_eq!(rows[0], "2024-03-31,r15,90,180,no");
+    assert_eq!(rows[9], "2024-04-09,null,99,198,yes");
+    add(&mut app, "Bigger", "Double + LENGTH(Big)");
+    assert_eq!(grid_rows(&app)[9], "2024-04-09,null,99,198,yes,201");
+
+    // Other SQL ends it: the next formula starts from the file.
+    app.sql_input = "SELECT amount FROM dataset".to_owned();
+    app.run_sql();
+    poll_until_idle(&mut app);
+    app.open_formula(None);
+    assert!(app.formula.added().is_empty());
+    app.formula.formula = "Double".to_owned();
+    let schema = app.dataset.as_ref().unwrap().source.schema();
+    assert!(app.formula.check(&schema).is_err());
+}
+
+#[test]
+fn a_saved_views_rows_say_which_view_they_are() {
+    let (_directory, source, path) = sales();
+    let mut app = make_app(source, path);
+    let view = crate::session::GridView {
+        filter: "amount >= 90".to_owned(),
+        ..crate::session::GridView::default()
+    };
+    app.session.save_view("Top ten", &view).unwrap();
+    app.apply_saved_view(0);
+    poll_until_idle(&mut app);
+    assert_eq!(app.status, "View \"Top ten\" · Filter result: 10 rows");
+    // A filter typed after it is not the view.
+    app.filter_input = "amount >= 95".to_owned();
+    app.apply_filter();
+    poll_until_idle(&mut app);
+    assert_eq!(app.status, "Filter result: 5 rows");
 }
 
 #[test]

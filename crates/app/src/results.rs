@@ -367,6 +367,8 @@ pub(crate) struct FilteredGrid {
     pub(crate) completed_once: bool,
     pub(crate) finished: bool,
     pub(crate) error: Option<String>,
+    /// The saved view this result shows (ADR 0031), named in its status.
+    pub(crate) view: Option<String>,
 }
 
 impl FilteredGrid {
@@ -398,6 +400,7 @@ impl FilteredGrid {
             completed_once: false,
             finished: false,
             error: None,
+            view: None,
         }
     }
 

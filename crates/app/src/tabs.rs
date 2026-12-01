@@ -56,6 +56,7 @@ pub(super) struct TabState {
     failed_path: Option<PathBuf>,
     pending_view: Option<TabView>,
     view_history: crate::view::ViewHistory,
+    formula: crate::formula::FormulaState,
 }
 
 impl TabState {
@@ -102,6 +103,7 @@ impl TabState {
             failed_path: None,
             pending_view: None,
             view_history: crate::view::ViewHistory::default(),
+            formula: crate::formula::FormulaState::default(),
         }
     }
 
@@ -212,6 +214,7 @@ impl PaviApp {
         swap(&mut self.filtered, &mut tab.filtered);
         swap(&mut self.column_layout, &mut tab.column_layout);
         swap(&mut self.view_history, &mut tab.view_history);
+        swap(&mut self.formula, &mut tab.formula);
         swap(&mut self.column_search, &mut tab.column_search);
         swap(&mut self.jump_row_input, &mut tab.jump_row_input);
         swap(&mut self.jump_target, &mut tab.jump_target);

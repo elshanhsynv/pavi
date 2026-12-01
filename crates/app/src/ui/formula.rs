@@ -28,6 +28,7 @@ fn formula_editor_id() -> egui::Id {
 impl PaviApp {
     /// Opens the dialog; with a source column, a new formula starts from it.
     pub(in crate::app) fn open_formula(&mut self, source: Option<usize>) {
+        self.refresh_formula_stack();
         let column = source.and_then(|source| {
             self.dataset
                 .as_ref()
@@ -45,24 +46,57 @@ impl PaviApp {
         self.formula.visible = true;
     }
 
-    /// Writes the formula as SQL into the editor and runs it, through the
-    /// grid's filter and in the grid's order.
+    /// Keeps the columns added before only while the grid shows the query
+    /// that added them, as the SQL editor still holds it: after anything
+    /// else, a new formula starts from the file again.
+    pub(in crate::app) fn refresh_formula_stack(&mut self) {
+        let showing_sql = self
+            .filtered
+            .as_ref()
+            .is_some_and(|filtered| filtered.kind == QueryKind::Sql);
+        let live = self.formula.stack.as_ref().is_some_and(|stack| {
+            showing_sql && self.sql_error.is_none() && stack.written.trim() == self.sql_input.trim()
+        });
+        if !live {
+            self.formula.stack = None;
+        }
+    }
+
+    /// Writes the formula as SQL into the editor and runs it: on the columns
+    /// added before, if the grid still shows them, else through the grid's
+    /// filter and in the grid's order.
     pub(in crate::app) fn run_formula(&mut self) {
+        self.refresh_formula_stack();
         let Some(dataset) = &self.dataset else {
             return;
         };
         let columns = dataset.column_names.clone();
-        let filter = self.active_filter().and_then(filter_sql);
+        let schema = dataset.source.schema();
+        let data_type = match self.formula.check(&schema) {
+            Ok(data_type) => data_type,
+            Err(problem) => {
+                self.formula.error = Some(problem);
+                return;
+            }
+        };
+        let (filter, order) = match &self.formula.stack {
+            Some(stack) => (stack.filter.clone(), stack.order.clone()),
+            None => (self.active_filter().and_then(filter_sql), self.sort_order()),
+        };
         match crate::formula::sql(
             &self.formula.name,
             &self.formula.formula,
             &columns,
+            self.formula.added(),
             filter.as_deref(),
-            &self.sort_order(),
+            &order,
         ) {
             Ok(sql) => {
+                self.formula.record(data_type, filter, order, sql.clone());
                 self.formula.visible = false;
                 self.formula.error = None;
+                self.formula.name.clear();
+                self.formula.formula.clear();
                 self.sql_input = sql;
                 self.sql_completion = None;
                 self.workspace = Workspace::Sql;
@@ -81,17 +115,31 @@ impl PaviApp {
             return;
         };
         let schema = dataset.source.schema();
-        let names = dataset.column_names.clone();
-        let filter_note = match self.active_filter() {
-            None => "Shows every row of the file with the new column.",
-            Some(filter) if filter_sql(filter).is_some() => {
-                "Shows the rows that pass the grid's filter, with the new column."
+        let mut names = dataset.column_names.clone();
+        let added = self
+            .formula
+            .added()
+            .iter()
+            .map(|column| column.name.clone())
+            .collect::<Vec<_>>();
+        names.extend(added.iter().cloned());
+        let filter_note = if added.is_empty() {
+            match self.active_filter() {
+                None => "Shows every row of the file with the new column.".to_owned(),
+                Some(filter) if filter_sql(filter).is_some() => {
+                    "Shows the rows that pass the grid's filter, with the new column.".to_owned()
+                }
+                Some(_) => "The grid's filter has no SQL form (* contains), so every row of the \
+                            file is shown."
+                    .to_owned(),
             }
-            Some(_) => {
-                "The grid's filter has no SQL form (* contains), so every row of the file is \
-                 shown."
-            }
+        } else {
+            format!(
+                "Adds to the result shown, so the formula can use {}.",
+                added.join(", ")
+            )
         };
+        let mut start_over = false;
         let mut open = true;
         let mut run = false;
         let mut insert = None;
@@ -104,7 +152,19 @@ impl PaviApp {
             .show(ctx, |ui| {
                 ui.set_width(DIALOG_WIDTH);
                 ui.spacing_mut().item_spacing = Spacing::Md.vec(Spacing::Sm);
-                caption(ui, filter_note);
+                ui.horizontal(|ui| {
+                    caption(ui, &filter_note);
+                    if !added.is_empty()
+                        && widgets::tool_button(ui, None, "Start from the file", false)
+                            .on_hover_text(
+                                "Leave out the columns added before; the grid's filter and sort \
+                                 apply again",
+                            )
+                            .clicked()
+                    {
+                        start_over = true;
+                    }
+                });
                 widgets::card(ui, |ui| {
                     field(ui, "Name", |ui| {
                         ui.add(
@@ -140,7 +200,8 @@ impl PaviApp {
                     match state.check(&schema) {
                         // Nothing written yet is not a mistake.
                         _ if empty => caption(ui, "Write a formula, such as price * qty."),
-                        Ok(words) => {
+                        Ok(data_type) => {
+                            let words = crate::formula::type_words(&data_type);
                             ui.label(
                                 egui::RichText::new(format!("Gives {words}"))
                                     .font(theme::small())
@@ -148,7 +209,7 @@ impl PaviApp {
                             );
                         }
                         Err(problem) => {
-                            widgets::error(ui, problem);
+                            widgets::error(ui, &problem);
                         }
                     }
                 });
@@ -176,6 +237,9 @@ impl PaviApp {
             });
         if let Some(text) = insert {
             self.insert_into_formula(ctx, &text);
+        }
+        if start_over {
+            self.formula.stack = None;
         }
         if !open {
             self.formula.visible = false;
