@@ -2,7 +2,9 @@ use super::{spacing::Spacing, theme};
 use eframe::egui::{self, Color32, Pos2, Response, Stroke, Vec2};
 use std::sync::Arc;
 
-/// Painted line icons, drawn in a 14 px box around a centre point.
+/// Painted line icons in GNOME's symbolic style: a 16 px box around a
+/// centre point, 1.5 px lines, rounded corners. Shapes are written on a
+/// 14-unit grid and scaled by [`ICON_SCALE`].
 #[derive(Clone, Copy)]
 pub enum Icon {
     Search,
@@ -25,7 +27,13 @@ pub enum Icon {
     Plus,
 }
 
-const ICON_STROKE: f32 = 1.3;
+const ICON_STROKE: f32 = 1.5;
+/// From the 14-unit grid the shapes are written on to GNOME's 16 px icons.
+const ICON_SCALE: f32 = 16.0 / 14.0;
+/// Corner radius of rectangles inside icons, and of the filled pane in the
+/// sidebar icon.
+const ICON_CORNER: f32 = 2.5;
+const ICON_PANE_CORNER: u8 = 2;
 /// Room for the icon in a primary button, before its label.
 const PRIMARY_ICON_SLOT: f32 = 20.0;
 /// A top-bar divider: its slot's width and the line's height.
@@ -94,7 +102,7 @@ pub fn spinner(ui: &mut egui::Ui, size: Option<f32>) -> Response {
 pub fn icon(ui: &egui::Ui, center: Pos2, glyph: Icon, color: Color32) {
     let painter = ui.painter();
     let stroke = Stroke::new(ICON_STROKE, color);
-    let p = |x: f32, y: f32| center + egui::vec2(x, y);
+    let p = |x: f32, y: f32| center + egui::vec2(x, y) * ICON_SCALE;
     let line = |points: &[(f32, f32)]| {
         painter.add(egui::Shape::line(
             points.iter().map(|&(x, y)| p(x, y)).collect(),
@@ -103,22 +111,22 @@ pub fn icon(ui: &egui::Ui, center: Pos2, glyph: Icon, color: Color32) {
     };
     let rect = |x: f32, y: f32, w: f32, h: f32| {
         painter.rect_stroke(
-            egui::Rect::from_min_size(p(x, y), egui::vec2(w, h)),
-            1.5,
+            egui::Rect::from_min_size(p(x, y), egui::vec2(w, h) * ICON_SCALE),
+            ICON_CORNER,
             stroke,
             egui::StrokeKind::Middle,
         );
     };
     match glyph {
         Icon::Search => {
-            painter.circle_stroke(p(-1.5, -1.5), 4.5, stroke);
+            painter.circle_stroke(p(-1.5, -1.5), 4.5 * ICON_SCALE, stroke);
             line(&[(1.8, 1.8), (6.0, 6.0)]);
         }
+        // GNOME's view-sort: three lines, each shorter than the last.
         Icon::Sort => {
-            line(&[(-3.5, 6.0), (-3.5, -6.0)]);
-            line(&[(-6.5, -3.0), (-3.5, -6.0), (-0.5, -3.0)]);
-            line(&[(3.5, -6.0), (3.5, 6.0)]);
-            line(&[(0.5, 3.0), (3.5, 6.0), (6.5, 3.0)]);
+            line(&[(-6.0, -4.5), (6.0, -4.5)]);
+            line(&[(-6.0, 0.0), (2.0, 0.0)]);
+            line(&[(-6.0, 4.5), (-2.0, 4.5)]);
         }
         Icon::Folder => line(&[
             (-6.5, -5.0),
@@ -142,14 +150,17 @@ pub fn icon(ui: &egui::Ui, center: Pos2, glyph: Icon, color: Color32) {
         Icon::Chart => {
             for (x, height) in [(-5.0, 6.0), (0.0, 11.5), (5.0, 8.5)] {
                 painter.rect_filled(
-                    egui::Rect::from_min_size(p(x - 1.4, 6.0 - height), egui::vec2(2.8, height)),
-                    0.5,
+                    egui::Rect::from_min_size(
+                        p(x - 1.4, 6.0 - height),
+                        egui::vec2(2.8, height) * ICON_SCALE,
+                    ),
+                    1.0,
                     color,
                 );
             }
         }
         Icon::History => {
-            painter.circle_stroke(center, 6.0, stroke);
+            painter.circle_stroke(center, 6.0 * ICON_SCALE, stroke);
             line(&[(0.0, -3.5), (0.0, 0.0), (2.6, 1.6)]);
         }
         Icon::Columns => {
@@ -172,9 +183,19 @@ pub fn icon(ui: &egui::Ui, center: Pos2, glyph: Icon, color: Color32) {
                 (2.5, 3.0),
             ]);
         }
+        // GNOME's sidebar-show-right: a frame with its right pane filled.
         Icon::Panel => {
             rect(-6.5, -5.5, 13.0, 11.0);
-            line(&[(2.0, -5.5), (2.0, 5.5)]);
+            painter.rect_filled(
+                egui::Rect::from_min_max(p(2.0, -5.5), p(6.5, 5.5)),
+                egui::CornerRadius {
+                    nw: 0,
+                    sw: 0,
+                    ne: ICON_PANE_CORNER,
+                    se: ICON_PANE_CORNER,
+                },
+                color,
+            );
         }
         Icon::Play => {
             painter.add(egui::Shape::convex_polygon(
@@ -183,12 +204,13 @@ pub fn icon(ui: &egui::Ui, center: Pos2, glyph: Icon, color: Color32) {
                 Stroke::NONE,
             ));
         }
+        // GNOME's window buttons: small and centred; minimize sits low.
         Icon::Close => {
-            line(&[(-4.5, -4.5), (4.5, 4.5)]);
-            line(&[(4.5, -4.5), (-4.5, 4.5)]);
+            line(&[(-4.0, -4.0), (4.0, 4.0)]);
+            line(&[(4.0, -4.0), (-4.0, 4.0)]);
         }
-        Icon::Minimize => line(&[(-5.0, 0.0), (5.0, 0.0)]),
-        Icon::Maximize => rect(-4.5, -4.5, 9.0, 9.0),
+        Icon::Minimize => line(&[(-4.0, 3.5), (4.0, 3.5)]),
+        Icon::Maximize => rect(-4.0, -4.0, 8.0, 8.0),
         Icon::ArrowUp => {
             line(&[(0.0, 5.0), (0.0, -5.0)]);
             line(&[(-3.5, -1.5), (0.0, -5.0), (3.5, -1.5)]);

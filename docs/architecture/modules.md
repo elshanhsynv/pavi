@@ -165,7 +165,7 @@ None. No crate defines `[features]`, there are no optional dependencies, no `bui
 | `render_headers` | Painted header with name/type. A click selects the column; a right-click opens a menu (sort, profile, fit, hide, copy name). The choice is stored as a `HeaderAction` and run by `apply_header_action` after the table is drawn | `ui/grid.rs`, `app.rs` |
 | `show_inspector_panel` | File props, schema, nested preview, per-row-group stats (virtualized `show_rows`), selected cell, profile | `ui/inspector.rs` |
 | `show_sql_workspace`, `show_chart_window`, `show_file_profile_window`, `show_compare_window`, `status::show` | SQL editor (highlighting, completions) with history and saved queries, charts, the whole-file profile, comparing two tabs, status bar with dataset facts and jump-to-row (returns `true` when Enter was pressed in the row box) | `ui/sql.rs`, `ui/charts.rs`, `ui/file_profile.rs`, `ui/compare.rs`, `ui/status.rs` |
-| `theme`, `spacing`, `widgets` | Dark and light `Palette` read through colour functions (ADR 0010), system fonts per platform and widget sizes, spacing scale, painted icons and shared controls | `ui/theme.rs`, `ui/spacing.rs`, `ui/widgets.rs` |
+| `theme`, `spacing`, `widgets` | Dark and light `Palette` read through colour functions (ADR 0010), the built-in Inter font with the system font per platform behind it, and widget sizes, spacing scale, painted icons and shared controls | `ui/theme.rs`, `ui/spacing.rs`, `ui/widgets.rs` |
 
 ### Application state
 

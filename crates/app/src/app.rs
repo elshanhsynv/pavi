@@ -48,7 +48,9 @@ use crate::state::{
 const ROW_HEIGHT: f32 = 24.0;
 /// Rows Page Up and Page Down move before the grid has been drawn.
 const DEFAULT_PAGE_ROWS: u64 = 20;
-const INITIAL_COLUMN_WIDTH: f32 = 110.0;
+/// A column's width until it is fitted or dragged: room for a name like
+/// DEP_DELAY and its type label in Inter (ADR 0025).
+const INITIAL_COLUMN_WIDTH: f32 = 120.0;
 const CELL_LIMIT: usize = 256;
 /// Longest cell value "Filter to this value" accepts; longer ones are refused.
 const MAX_FILTER_VALUE_BYTES: usize = 1024;

@@ -31,11 +31,13 @@ and `git tag -d vX.Y.Z`) and the draft release if one was created, then tag agai
 ## What users get
 
 `pavi-X.Y.Z-windows-x64.zip` with `pavi.exe` (the app; no console window), `pavi-cli.exe`,
-`completions/pavi-cli.ps1` (PowerShell), `README.md` and `CHANGELOG.md`, plus
+`completions/pavi-cli.ps1` (PowerShell), `licenses/Inter-OFL.txt` (the licence of the Inter font
+built into the app), `README.md` and `CHANGELOG.md`, plus
 `pavi-X.Y.Z-windows-x64.zip.sha256`.
 
 `pavi-X.Y.Z-linux-x64.tar.gz` with `pavi`, `pavi-cli`, `man/man1/pavi-cli.1`,
-`completions/` (`pavi-cli.bash`, `_pavi-cli` for zsh, `pavi-cli.fish`), `README.md` and
+`completions/` (`pavi-cli.bash`, `_pavi-cli` for zsh, `pavi-cli.fish`), `licenses/Inter-OFL.txt`,
+`README.md` and
 `CHANGELOG.md`, plus `pavi-X.Y.Z-linux-x64.tar.gz.sha256`. The man page and completion scripts
 are written at packaging time by the release binary itself (`pavi-cli --man`,
 `pavi-cli --completions <shell>`), so they always match its options. It is built on `ubuntu-latest`, so it needs a glibc at

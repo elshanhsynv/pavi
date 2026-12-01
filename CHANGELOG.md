@@ -8,6 +8,7 @@ matches the tag as the GitHub Release notes, so write entries for users.
 ## [Unreleased]
 
 ### Changed
+- PAVI draws its text in Inter, the typeface GNOME's own font is built on, so it looks the same on Windows, macOS and Linux. The system font still covers characters Inter lacks, such as Chinese, Japanese and Korean. The font's licence (SIL Open Font License) is in the release archives under `licenses/`. Icons are redrawn in GNOME's style: a little larger and bolder, a three-line Sort icon, a sidebar icon for the Inspector, and smaller window-button symbols. Columns start 120 px wide instead of 110, so a name and its type label still fit in Inter; widths you have set are kept.
 - The Profile, Compare, Import options, Charts and Keyboard shortcuts windows look like GNOME dialogs, with their settings grouped on rounded cards. Settings that are on or off (Full value, As text, Show types, Pin header, 1,000 separators, the header-line choice and Read every column as text) are now GNOME-style switches instead of checkboxes.
 - The Inspector is now a GNOME-style sidebar: each section's rows sit on a rounded card under a heading, the selected row is a rounded fill inside its card, and the cell's value sits in a box sunk into the card.
 - The top bar is now a GNOME-style header bar: a little taller (46 px) with roomier buttons, switches and filter box, Grid / SQL and the other switches drawn as GNOME's toggle group (the chosen option raised on a tinted track), and round minimize, maximize and close buttons. Close still turns red under the pointer.

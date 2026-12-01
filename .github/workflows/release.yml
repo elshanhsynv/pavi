@@ -76,6 +76,9 @@ jobs:
           $name = "pavi-$version-windows-x64"
           New-Item -ItemType Directory -Force dist\$name | Out-Null
           Copy-Item target\release\pavi.exe, target\release\pavi-cli.exe, README.md, CHANGELOG.md dist\$name
+          # The Inter font built into pavi.exe is shipped under the SIL Open Font License.
+          New-Item -ItemType Directory -Force dist\$name\licenses | Out-Null
+          Copy-Item crates\app\assets\fonts\OFL.txt dist\$name\licenses\Inter-OFL.txt
           # PowerShell completions, written by the binary itself (pavi-cli --completions).
           New-Item -ItemType Directory -Force dist\$name\completions | Out-Null
           & target\release\pavi-cli.exe --completions powershell |
@@ -127,6 +130,9 @@ jobs:
           name="pavi-$version-linux-x64"
           mkdir -p "dist/$name"
           cp target/release/pavi target/release/pavi-cli README.md CHANGELOG.md "dist/$name/"
+          # The Inter font built into pavi is shipped under the SIL Open Font License.
+          mkdir -p "dist/$name/licenses"
+          cp crates/app/assets/fonts/OFL.txt "dist/$name/licenses/Inter-OFL.txt"
           # The manual page and shell completions, written by the binary itself.
           mkdir -p "dist/$name/man/man1" "dist/$name/completions"
           target/release/pavi-cli --man > "dist/$name/man/man1/pavi-cli.1"
