@@ -80,9 +80,9 @@ impl PaviApp {
                 if widgets::tool_button(ui, Some(Icon::Copy), "Copy", false).clicked() {
                     ui.ctx().copy_text(cell.value.clone());
                 }
-                ui.checkbox(&mut self.show_safe_full_selection, "Full value");
+                widgets::switch(ui, &mut self.show_safe_full_selection, "Full value");
                 if cell.tree.is_some() {
-                    ui.checkbox(&mut self.show_nested_selection, "As text");
+                    widgets::switch(ui, &mut self.show_nested_selection, "As text");
                 }
             });
             if let Some(tree) = &cell.tree {

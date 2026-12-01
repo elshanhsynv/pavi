@@ -93,6 +93,7 @@ impl PaviApp {
             .resizable(true)
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing = Spacing::Md.vec(Spacing::Sm);
+                widgets::card(ui, |ui| {
                 egui::Grid::new("compare_tables")
                     .num_columns(2)
                     .spacing(Spacing::Lg.vec(Spacing::Sm))
@@ -117,8 +118,10 @@ impl PaviApp {
                         });
                         ui.end_row();
                     });
-                ui.separator();
+                });
+                ui.add_space(Spacing::Sm.px());
                 ui.label(RichText::new("Columns").font(theme::strong(13.0)));
+                widgets::card(ui, |ui| {
                 if diff.identical() {
                     ui.label(
                         RichText::new(format!(
@@ -144,7 +147,8 @@ impl PaviApp {
                         .auto_shrink([false, true])
                         .show(ui, |ui| diff_list(ui, &diff, &other_name));
                 }
-                ui.separator();
+                });
+                ui.add_space(Spacing::Sm.px());
                 ui.label(RichText::new("Rows").font(theme::strong(13.0)));
                 if keys.is_empty() {
                     ui.label(
@@ -155,6 +159,7 @@ impl PaviApp {
                     );
                     return;
                 }
+                widgets::card(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Match rows by").color(theme::muted()));
                     egui::ComboBox::from_id_salt("compare_key")
@@ -194,6 +199,7 @@ impl PaviApp {
                             run = Some(matching);
                         }
                     }
+                });
                 });
                 ui.label(
                     RichText::new("Runs the query in the SQL workspace, where you can change it.")

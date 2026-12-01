@@ -550,9 +550,9 @@ impl PaviApp {
         let mut reset = false;
         let mut unpin = false;
         ui.horizontal(|ui| {
-            ui.checkbox(&mut self.show_column_types, "Show types");
+            widgets::switch(ui, &mut self.show_column_types, "Show types");
             ui.add_space(Spacing::Md.px());
-            ui.checkbox(&mut self.freeze_header, "Pin header");
+            widgets::switch(ui, &mut self.freeze_header, "Pin header");
             let pinned = self.column_layout.pinned();
             if pinned > 0 {
                 ui.add_space(Spacing::Md.px());

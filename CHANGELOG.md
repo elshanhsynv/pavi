@@ -8,6 +8,7 @@ matches the tag as the GitHub Release notes, so write entries for users.
 ## [Unreleased]
 
 ### Changed
+- The Profile, Compare, Import options, Charts and Keyboard shortcuts windows look like GNOME dialogs, with their settings grouped on rounded cards. Settings that are on or off (Full value, As text, Show types, Pin header, 1,000 separators, the header-line choice and Read every column as text) are now GNOME-style switches instead of checkboxes.
 - The Inspector is now a GNOME-style sidebar: each section's rows sit on a rounded card under a heading, the selected row is a rounded fill inside its card, and the cell's value sits in a box sunk into the card.
 - The top bar is now a GNOME-style header bar: a little taller (46 px) with roomier buttons, switches and filter box, Grid / SQL and the other switches drawn as GNOME's toggle group (the chosen option raised on a tinted track), and round minimize, maximize and close buttons. Close still turns red under the pointer.
 - PAVI now looks like a GNOME app: neutral grey surfaces instead of warm ones, GNOME's blue as the accent instead of oak, and rounder corners (6 px on buttons and fields, 12 px on windows, popups and menus). Chart series start with the blue and follow GNOME's orange, teal, green, red and purple, still easy to tell apart with colour blindness. The data grid keeps its compact rows.

@@ -72,7 +72,7 @@ impl PaviApp {
                     widgets::error(ui, error);
                 }
                 if let Some(profiles) = &self.profile.file.result {
-                    profile_table(ui, profiles);
+                    widgets::card(ui, |ui| profile_table(ui, profiles));
                 }
             });
         self.profile.file.visible = open;

@@ -93,146 +93,150 @@ impl PaviApp {
                 let format = dialog.effective_format();
                 let csv = format == FileFormat::Csv;
                 let excel = format == FileFormat::Excel;
-                egui::Grid::new("import_options")
-                    .num_columns(2)
-                    .spacing(Spacing::Lg.vec(Spacing::Sm))
-                    .show(ui, |ui| {
-                        ui.label(RichText::new("File").color(theme::muted()));
-                        ui.label(&name)
-                            .on_hover_text(dialog.path.display().to_string());
-                        ui.end_row();
+                widgets::card(ui, |ui| {
+                    egui::Grid::new("import_options")
+                        .num_columns(2)
+                        .spacing(Spacing::Lg.vec(Spacing::Sm))
+                        .show(ui, |ui| {
+                            ui.label(RichText::new("File").color(theme::muted()));
+                            ui.label(&name)
+                                .on_hover_text(dialog.path.display().to_string());
+                            ui.end_row();
 
-                        ui.label(RichText::new("Read as").color(theme::muted()));
-                        let by_extension = FileFormat::from_path(&dialog.path);
-                        let by_extension = match by_extension {
-                            FileFormat::Csv | FileFormat::Json | FileFormat::Excel => {
-                                format!("By extension ({})", by_extension.name())
-                            }
-                            _ => "By extension".to_string(),
-                        };
-                        egui::ComboBox::from_id_salt("import_format")
-                            .selected_text(match dialog.format {
-                                None => by_extension.clone(),
-                                Some(format) => format.name().to_string(),
-                            })
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut dialog.format, None, by_extension);
-                                ui.selectable_value(
-                                    &mut dialog.format,
-                                    Some(FileFormat::Csv),
-                                    "CSV (or other separated text)",
-                                );
-                                ui.selectable_value(
-                                    &mut dialog.format,
-                                    Some(FileFormat::Json),
-                                    "JSON",
-                                );
-                                ui.selectable_value(
-                                    &mut dialog.format,
-                                    Some(FileFormat::Excel),
-                                    "Excel or OpenDocument workbook",
-                                );
-                            });
-                        ui.end_row();
+                            ui.label(RichText::new("Read as").color(theme::muted()));
+                            let by_extension = FileFormat::from_path(&dialog.path);
+                            let by_extension = match by_extension {
+                                FileFormat::Csv | FileFormat::Json | FileFormat::Excel => {
+                                    format!("By extension ({})", by_extension.name())
+                                }
+                                _ => "By extension".to_string(),
+                            };
+                            egui::ComboBox::from_id_salt("import_format")
+                                .selected_text(match dialog.format {
+                                    None => by_extension.clone(),
+                                    Some(format) => format.name().to_string(),
+                                })
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut dialog.format, None, by_extension);
+                                    ui.selectable_value(
+                                        &mut dialog.format,
+                                        Some(FileFormat::Csv),
+                                        "CSV (or other separated text)",
+                                    );
+                                    ui.selectable_value(
+                                        &mut dialog.format,
+                                        Some(FileFormat::Json),
+                                        "JSON",
+                                    );
+                                    ui.selectable_value(
+                                        &mut dialog.format,
+                                        Some(FileFormat::Excel),
+                                        "Excel or OpenDocument workbook",
+                                    );
+                                });
+                            ui.end_row();
 
-                        if excel {
-                            ui.label(RichText::new("Sheet").color(theme::muted()));
-                            if dialog.sheets.is_empty() {
-                                ui.add(
-                                    egui::TextEdit::singleline(&mut dialog.sheet)
-                                        .desired_width(180.0)
-                                        .hint_text("The first sheet"),
-                                );
-                            } else {
-                                egui::ComboBox::from_id_salt("import_sheet")
-                                    .selected_text(if dialog.sheet.is_empty() {
-                                        "The first sheet"
-                                    } else {
-                                        dialog.sheet.as_str()
-                                    })
-                                    .show_ui(ui, |ui| {
-                                        ui.selectable_value(
-                                            &mut dialog.sheet,
-                                            String::new(),
-                                            "The first sheet",
-                                        );
-                                        for sheet in &dialog.sheets {
+                            if excel {
+                                ui.label(RichText::new("Sheet").color(theme::muted()));
+                                if dialog.sheets.is_empty() {
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut dialog.sheet)
+                                            .desired_width(180.0)
+                                            .hint_text("The first sheet"),
+                                    );
+                                } else {
+                                    egui::ComboBox::from_id_salt("import_sheet")
+                                        .selected_text(if dialog.sheet.is_empty() {
+                                            "The first sheet"
+                                        } else {
+                                            dialog.sheet.as_str()
+                                        })
+                                        .show_ui(ui, |ui| {
                                             ui.selectable_value(
                                                 &mut dialog.sheet,
-                                                sheet.clone(),
-                                                sheet,
+                                                String::new(),
+                                                "The first sheet",
                                             );
-                                        }
-                                    });
-                            }
-                            ui.end_row();
-                        }
-
-                        ui.label(RichText::new("Between fields").color(theme::muted()));
-                        ui.add_enabled_ui(csv, |ui| {
-                            ui.horizontal(|ui| {
-                                egui::ComboBox::from_id_salt("import_delimiter")
-                                    .selected_text(dialog.delimiter.label())
-                                    .show_ui(ui, |ui| {
-                                        for choice in DelimiterChoice::ALL {
-                                            ui.selectable_value(
-                                                &mut dialog.delimiter,
-                                                choice,
-                                                choice.label(),
-                                            );
-                                        }
-                                    });
-                                if dialog.delimiter == DelimiterChoice::Other {
-                                    ui.add(
-                                        egui::TextEdit::singleline(&mut dialog.other)
-                                            .desired_width(32.0)
-                                            .char_limit(1),
-                                    );
+                                            for sheet in &dialog.sheets {
+                                                ui.selectable_value(
+                                                    &mut dialog.sheet,
+                                                    sheet.clone(),
+                                                    sheet,
+                                                );
+                                            }
+                                        });
                                 }
-                            });
-                        });
-                        ui.end_row();
+                                ui.end_row();
+                            }
 
-                        ui.label("");
-                        ui.add_enabled(
-                            csv || excel,
-                            egui::Checkbox::new(
-                                &mut dialog.header,
-                                if excel {
-                                    "The first row holds the column names"
-                                } else {
-                                    "The first line holds the column names"
-                                },
-                            ),
-                        );
-                        ui.end_row();
-
-                        // A workbook holds its own text; there is no encoding to choose.
-                        ui.label(RichText::new("Encoding").color(theme::muted()));
-                        ui.add_enabled_ui(!excel, |ui| {
-                            egui::ComboBox::from_id_salt("import_encoding")
-                                .selected_text(dialog.encoding.map_or("Detect", TextEncoding::name))
-                                .show_ui(ui, |ui| {
-                                    ui.selectable_value(&mut dialog.encoding, None, "Detect");
-                                    for encoding in TextEncoding::ALL {
-                                        ui.selectable_value(
-                                            &mut dialog.encoding,
-                                            Some(encoding),
-                                            encoding.name(),
+                            ui.label(RichText::new("Between fields").color(theme::muted()));
+                            ui.add_enabled_ui(csv, |ui| {
+                                ui.horizontal(|ui| {
+                                    egui::ComboBox::from_id_salt("import_delimiter")
+                                        .selected_text(dialog.delimiter.label())
+                                        .show_ui(ui, |ui| {
+                                            for choice in DelimiterChoice::ALL {
+                                                ui.selectable_value(
+                                                    &mut dialog.delimiter,
+                                                    choice,
+                                                    choice.label(),
+                                                );
+                                            }
+                                        });
+                                    if dialog.delimiter == DelimiterChoice::Other {
+                                        ui.add(
+                                            egui::TextEdit::singleline(&mut dialog.other)
+                                                .desired_width(32.0)
+                                                .char_limit(1),
                                         );
                                     }
                                 });
-                        });
-                        ui.end_row();
+                            });
+                            ui.end_row();
 
-                        ui.label("");
-                        ui.checkbox(&mut dialog.all_text, "Read every column as text")
-                            .on_hover_text(
-                                "Keeps values such as 007 or 1e5 exactly as written, \
+                            ui.label("");
+                            ui.add_enabled_ui(csv || excel, |ui| {
+                                widgets::switch(
+                                    ui,
+                                    &mut dialog.header,
+                                    if excel {
+                                        "The first row holds the column names"
+                                    } else {
+                                        "The first line holds the column names"
+                                    },
+                                );
+                            });
+                            ui.end_row();
+
+                            // A workbook holds its own text; there is no encoding to choose.
+                            ui.label(RichText::new("Encoding").color(theme::muted()));
+                            ui.add_enabled_ui(!excel, |ui| {
+                                egui::ComboBox::from_id_salt("import_encoding")
+                                    .selected_text(
+                                        dialog.encoding.map_or("Detect", TextEncoding::name),
+                                    )
+                                    .show_ui(ui, |ui| {
+                                        ui.selectable_value(&mut dialog.encoding, None, "Detect");
+                                        for encoding in TextEncoding::ALL {
+                                            ui.selectable_value(
+                                                &mut dialog.encoding,
+                                                Some(encoding),
+                                                encoding.name(),
+                                            );
+                                        }
+                                    });
+                            });
+                            ui.end_row();
+
+                            ui.label("");
+                            widgets::switch(ui, &mut dialog.all_text, "Read every column as text")
+                                .on_hover_text(
+                                    "Keeps values such as 007 or 1e5 exactly as written, \
                                  instead of guessing numbers and dates",
-                            );
-                        ui.end_row();
-                    });
+                                );
+                            ui.end_row();
+                        });
+                });
                 if let Some(read_as) = &dialog.read_as {
                     ui.label(
                         RichText::new(format!("Last read as {read_as}."))

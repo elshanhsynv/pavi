@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, RichText};
 
-use super::{spacing::Spacing, theme};
+use super::{spacing::Spacing, theme, widgets};
 
 /// Every keyboard shortcut, by group: the one list the window shows. Keep it in
 /// step with `handle_global_shortcuts`, `handle_grid_keyboard` and the SQL editor.
@@ -72,29 +72,31 @@ pub(crate) fn window(ctx: &egui::Context, open: &mut bool) {
         .show(ctx, |ui| {
             // One grid for every group, so the actions line up; it scrolls in a
             // small window.
-            egui::ScrollArea::vertical()
-                .max_height((ctx.screen_rect().height() - 120.0).max(160.0))
-                .show(ui, |ui| {
-                    egui::Grid::new("shortcuts")
-                        .num_columns(2)
-                        .spacing([Spacing::Lg.px(), Spacing::Xs.px()])
-                        .show(ui, |ui| {
-                            for (index, (group, keys)) in SHORTCUTS.iter().enumerate() {
-                                // A blank row sets the groups apart.
-                                if index > 0 {
+            widgets::card(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .max_height((ctx.screen_rect().height() - 120.0).max(160.0))
+                    .show(ui, |ui| {
+                        egui::Grid::new("shortcuts")
+                            .num_columns(2)
+                            .spacing([Spacing::Lg.px(), Spacing::Xs.px()])
+                            .show(ui, |ui| {
+                                for (index, (group, keys)) in SHORTCUTS.iter().enumerate() {
+                                    // A blank row sets the groups apart.
+                                    if index > 0 {
+                                        ui.end_row();
+                                    }
+                                    ui.label(RichText::new(*group).strong());
                                     ui.end_row();
+                                    for (keys, action) in *keys {
+                                        ui.label(
+                                            RichText::new(*keys).monospace().color(theme::accent()),
+                                        );
+                                        ui.label(*action);
+                                        ui.end_row();
+                                    }
                                 }
-                                ui.label(RichText::new(*group).strong());
-                                ui.end_row();
-                                for (keys, action) in *keys {
-                                    ui.label(
-                                        RichText::new(*keys).monospace().color(theme::accent()),
-                                    );
-                                    ui.label(*action);
-                                    ui.end_row();
-                                }
-                            }
-                        });
-                });
+                            });
+                    });
+            });
         });
 }

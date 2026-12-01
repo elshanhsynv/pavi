@@ -52,8 +52,11 @@ pub struct Palette {
     /// The accent as a fill: the primary button. Deeper than `accent` so
     /// `on_accent` stays legible on it in both themes.
     pub accent_fill: Color32,
-    /// Text and icons on top of an `accent_fill`.
+    /// Text and icons on top of an `accent_fill`, and the knob of a switch.
     pub on_accent: Color32,
+    /// The track of a switch that is on. At least 3:1 on every surface; a
+    /// switch that is off uses `input_border`.
+    pub switch_on: Color32,
     /// Selected rows, cells and switched-on tools.
     pub selected: Color32,
     /// Errors, everywhere.
@@ -101,6 +104,7 @@ pub const DARK: Palette = Palette {
     accent: Color32::from_rgb(120, 174, 237),
     accent_fill: Color32::from_rgb(28, 113, 216),
     on_accent: Color32::from_rgb(255, 255, 255),
+    switch_on: Color32::from_rgb(53, 132, 228),
     selected: Color32::from_rgb(36, 65, 102),
     error: Color32::from_rgb(255, 123, 99),
     success: Color32::from_rgb(87, 227, 137),
@@ -140,6 +144,7 @@ pub const LIGHT: Palette = Palette {
     accent: Color32::from_rgb(26, 98, 192),
     accent_fill: Color32::from_rgb(28, 113, 216),
     on_accent: Color32::from_rgb(255, 255, 255),
+    switch_on: Color32::from_rgb(28, 113, 216),
     selected: Color32::from_rgb(219, 232, 250),
     error: Color32::from_rgb(192, 28, 40),
     success: Color32::from_rgb(38, 162, 105),
@@ -221,6 +226,9 @@ pub fn accent() -> Color32 {
 }
 pub fn accent_fill() -> Color32 {
     palette().accent_fill
+}
+pub fn switch_on() -> Color32 {
+    palette().switch_on
 }
 pub fn on_accent() -> Color32 {
     palette().on_accent
@@ -622,6 +630,12 @@ mod tests {
                         contrast(color, surface)
                     );
                 }
+                // A switch that is on: its track shows where it is.
+                assert!(
+                    contrast(palette.switch_on, surface) >= 3.0,
+                    "switch_on on {surface:?}: {:.2}",
+                    contrast(palette.switch_on, surface)
+                );
                 // Control outlines: WCAG 1.4.11 non-text contrast.
                 assert!(
                     contrast(palette.input_border, surface) >= 3.0,
@@ -631,6 +645,10 @@ mod tests {
             }
             assert!(contrast(palette.on_accent, palette.accent_fill) >= 4.5);
             assert!(contrast(palette.on_close_hover, palette.close_hover) >= 4.5);
+            // A switch's knob on its track, off and on.
+            for track in [palette.input_border, palette.switch_on] {
+                assert!(contrast(palette.on_accent, track) >= 3.0);
+            }
             assert!(contrast(palette.text, palette.selected) >= 4.5);
             // Segmented switch labels, on the chosen option and on the track.
             assert!(contrast(palette.text, palette.raised) >= 4.5);

@@ -35,7 +35,8 @@ Each token is a field of `Palette` (`theme::DARK`, `theme::LIGHT`), read in UI c
 | `disabled()` | Disabled controls and text, `…` placeholders |
 | `accent()` | Focus and selection outline, switched-on tools, the text cursor, SQL keywords, chart bars |
 | `accent_fill()` | The accent as a fill: the primary button. Deeper than `accent()` so `on_accent()` text is 4.5:1 on it |
-| `on_accent()` | Text and icons on an `accent_fill()` fill |
+| `on_accent()` | Text and icons on an `accent_fill()` fill, and the knob of a `switch` |
+| `switch_on()` | The track of a `switch` that is on (off uses `input_border()`). At least 3:1 on every surface |
 | `selected()` | Selected cells, switched-on tools |
 | `error()` | Errors, everywhere |
 | `success()` | The idle status dot |
@@ -79,6 +80,8 @@ The text font comes from the system, read once before the first frame (`app::app
 - `window_button`, `divider`: top-bar pieces. Window buttons are GNOME's round ones: a 24 px circle (`WINDOW_BUTTON_CIRCLE`) in a 36 px wide slot (`WINDOW_BUTTON_WIDTH`), `window_button()` at rest and `window_button_hover()` under the pointer; close turns `close_hover()` with an `on_close_hover()` cross.
 - `elided`: one line of text cut with "…" at a width (tool buttons, tabs).
 - `section`, `detail`: collapsible Inspector sections and their "label  value" rows, drawn as GNOME's preferences groups: a heading row (chevron, semibold title, optional note), then the rows on a `card()` card with a 1px `border()` and `WINDOW_RADIUS` corners, 8 px in from the sidebar's edges and 12 px apart. A selected row is an inset `RADIUS` fill inside the card.
+- `card`: the rounded card under an Inspector section, and under the settings of a dialog (Profile, Compare, Import options, Charts, Keyboard shortcuts). Dialogs put each group of settings on a card under a semibold heading, as GNOME's preferences dialogs do.
+- `switch`: an on/off setting, as GNOME draws it: a 36 × 20 px pill track and a sliding knob. Use it for a setting that is on or off (Full value, Show types, 1,000 separators, Read every column as text); keep checkboxes for picking items from a list (the Columns menu's columns).
 - `error`: error text in the one error color.
 - `placeholder`: centered empty, loading and error states.
 
