@@ -18,6 +18,9 @@ pub struct Palette {
     pub stripe: Color32,
     /// Bars, the Inspector, popups and windows.
     pub panel: Color32,
+    /// Cards on the Inspector sidebar: each section's rows grouped on a
+    /// raised surface, as GNOME's boxed lists.
+    pub card: Color32,
     /// Grid header and resting control fill.
     pub header: Color32,
     /// A control or header under the pointer, and the track of a
@@ -83,13 +86,14 @@ pub const DARK: Palette = Palette {
     background: Color32::from_rgb(29, 29, 32),
     stripe: Color32::from_rgb(34, 34, 38),
     panel: Color32::from_rgb(46, 46, 50),
+    card: Color32::from_rgb(54, 54, 58),
     header: Color32::from_rgb(40, 40, 44),
     hover: Color32::from_rgb(60, 60, 65),
     raised: Color32::from_rgb(85, 85, 91),
     window_button: Color32::from_rgb(60, 60, 65),
     window_button_hover: Color32::from_rgb(77, 77, 83),
     border: Color32::from_rgb(61, 61, 66),
-    input_border: Color32::from_rgb(124, 124, 132),
+    input_border: Color32::from_rgb(130, 130, 137),
     grid_line: Color32::from_rgb(42, 42, 46),
     text: Color32::from_rgb(255, 255, 255),
     muted: Color32::from_rgb(166, 166, 173),
@@ -121,6 +125,7 @@ pub const LIGHT: Palette = Palette {
     background: Color32::from_rgb(255, 255, 255),
     stripe: Color32::from_rgb(246, 246, 247),
     panel: Color32::from_rgb(235, 235, 237),
+    card: Color32::from_rgb(255, 255, 255),
     header: Color32::from_rgb(243, 243, 244),
     hover: Color32::from_rgb(220, 220, 223),
     raised: Color32::from_rgb(255, 255, 255),
@@ -174,6 +179,9 @@ pub fn stripe() -> Color32 {
 }
 pub fn panel() -> Color32 {
     palette().panel
+}
+pub fn card() -> Color32 {
+    palette().card
 }
 pub fn header() -> Color32 {
     palette().header
@@ -595,6 +603,7 @@ mod tests {
                 palette.stripe,
                 palette.panel,
                 palette.header,
+                palette.card,
             ] {
                 // Body text: WCAG AA for normal text.
                 assert!(contrast(palette.text, surface) >= 7.0);
