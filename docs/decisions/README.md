@@ -50,3 +50,4 @@ What gets easier, what gets harder, what we must keep doing because of this.
 | [0022](0022-whole-file-search.md) | Find looks through the whole file on a worker; `* contains` filters rows by text in any column |
 | [0023](0023-sql-statistics-dates-union.md) | SQL gains MEDIAN, quantiles, STDDEV/VARIANCE, REPLACE, DATE_TRUNC, DATE_DIFF, INTERVAL, NOW, UNION and WITH (amends 0009, 0013) |
 | [0024](0024-window-functions.md) | SQL window functions (ROW_NUMBER, RANK, LAG, LEAD, running and moving aggregates), streamed over sorted rows without holding partitions (amends 0023) |
+| [0025](0025-gnome-style.md) | PAVI follows GNOME's libadwaita style: neutral greys, the blue accent, 6 and 12 px corners; the grid keeps its density (amends 0010) |

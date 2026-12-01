@@ -568,9 +568,9 @@ pub fn primary_button(ui: &mut egui::Ui, glyph: Option<Icon>, label: &str) -> Re
         rect,
         theme::RADIUS,
         if response.hovered() {
-            theme::accent().gamma_multiply(0.9)
+            theme::accent_fill().gamma_multiply(0.9)
         } else {
-            theme::accent()
+            theme::accent_fill()
         },
     );
     let left = rect.left() + Spacing::Lg.px();

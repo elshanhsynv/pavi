@@ -1037,8 +1037,8 @@ mod tests {
         let hex =
             |color: egui::Color32| format!("#{:02x}{:02x}{:02x}", color.r(), color.g(), color.b());
         for (dark, light) in [
-            (theme::DARK.type_number, theme::LIGHT.type_number),
-            (theme::DARK.accent, theme::LIGHT.accent),
+            (theme::DARK.chart_series[0], theme::LIGHT.chart_series[0]),
+            (theme::DARK.chart_series[1], theme::LIGHT.chart_series[1]),
         ] {
             assert!(
                 svg.contains(&hex(dark)) || svg.contains(&hex(light)),
