@@ -162,6 +162,11 @@ pub(crate) struct PaviApp {
     saved_query_name: String,
     chart: ChartState,
     profile: ProfileState,
+    /// The column filter dialog, when open (ADR 0027).
+    column_filter: Option<crate::column_filter::ColumnFilter>,
+    /// The pointer is over the filter box's column suggestions, so they stay
+    /// while a click on one takes focus from the box.
+    filter_suggestions_hovered: bool,
     session_store: SessionStore,
     session: SessionState,
     running_sql: Option<RunningSql>,
@@ -232,6 +237,8 @@ enum HeaderAction {
     ThenSort(usize, SortDirection),
     /// Pin this many shown columns to the left (0 unpins).
     Pin(usize),
+    /// Open the filter dialog of a source column.
+    Filter(usize),
 }
 
 /// Completions for the word being typed in the SQL editor.
@@ -409,6 +416,8 @@ impl PaviApp {
                 ..ChartState::default()
             },
             profile: ProfileState::default(),
+            column_filter: None,
+            filter_suggestions_hovered: false,
             session_store,
             session,
             running_sql: None,
@@ -912,6 +921,7 @@ impl PaviApp {
         } else {
             std::path::absolute(&path).unwrap_or(path)
         };
+        self.close_column_filter();
         self.cancel_tab_work();
         self.pending_view = None;
         self.show_safe_full_selection = false;
@@ -1117,6 +1127,7 @@ impl PaviApp {
                 self.save_column_layout();
             }
             Some(HeaderAction::CountValues(source)) => self.count_values(source),
+            Some(HeaderAction::Filter(source)) => self.open_column_filter(source),
             Some(HeaderAction::Pin(count)) => {
                 self.column_layout.set_pinned(count);
                 self.save_column_layout();
@@ -3092,6 +3103,7 @@ impl eframe::App for PaviApp {
         }
         self.poll_filtered();
         self.poll_chart();
+        self.poll_column_filter();
         self.poll_profile();
         self.poll_file_profile();
         self.poll_export();
@@ -3101,6 +3113,7 @@ impl eframe::App for PaviApp {
         ui::toolbar::window_resize_handles(ctx);
         ui::toolbar::window_edge(ctx);
         self.show_chart_window(ctx);
+        self.show_column_filter_window(ctx);
         self.show_file_profile_window(ctx);
         self.show_compare_window(ctx);
         self.show_import_window(ctx);

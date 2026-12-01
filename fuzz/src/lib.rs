@@ -284,6 +284,8 @@ pub const FILTER_SEEDS: &[&str] = &[
     "small != 2",
     "score < 1.5",
     "name contains \"me-1\"",
+    "name STARTS WITH na AND text ends with é",
+    "(category starts with \"r\" OR name ends with '-1') AND id IS NOT NULL",
     "text contains é",
     "active == true",
     "day >= 2023-12-10",

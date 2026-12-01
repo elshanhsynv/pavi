@@ -27,6 +27,8 @@ struct Header {
     color: egui::Color32,
     /// Values are right-aligned.
     numeric: bool,
+    /// Its values can be filtered by (`types::is_comparable`).
+    filterable: bool,
 }
 
 impl Header {
@@ -37,6 +39,7 @@ impl Header {
             data_type: data_type.map(type_label).unwrap_or_default(),
             color: data_type.map_or(theme::muted(), type_color),
             numeric: data_type.is_some_and(arrow_schema::DataType::is_numeric),
+            filterable: data_type.is_some_and(parquet_reader::types::is_comparable),
         }
     }
 }
@@ -46,6 +49,7 @@ impl PaviApp {
         if self.find.open && self.dataset.is_some() {
             self.show_find_bar(ui);
         }
+        self.show_filter_chips(ui);
         egui::Frame::new().fill(theme::background()).show(ui, |ui| {
             ui.set_min_size(ui.available_size());
             ui.spacing_mut().item_spacing = Spacing::None.vec(Spacing::None);
@@ -1040,6 +1044,15 @@ impl PaviApp {
             theme::text(),
         );
         let mut used = name.right();
+        if self.filtered_columns().contains(&header.name) && used + 18.0 < rect.right() {
+            widgets::icon(
+                ui,
+                egui::pos2(used + 10.0, rect.center().y),
+                Icon::Filter,
+                theme::accent(),
+            );
+            used += 18.0;
+        }
         if let Some((order, direction)) =
             header.source.and_then(|source| self.sort_direction(source))
             && used + 18.0 < rect.right()
@@ -1116,6 +1129,13 @@ impl PaviApp {
                     }
                 }
                 ui.separator();
+                if header.filterable
+                    && widgets::menu_item(ui, "Filter…", "")
+                        .on_hover_text("Choose values, a range or a text to keep")
+                        .clicked()
+                {
+                    chosen = Some(HeaderAction::Filter(source));
+                }
                 if widgets::menu_item(ui, "Profile column", "").clicked() {
                     chosen = Some(HeaderAction::Profile(source));
                 }

@@ -52,3 +52,4 @@ What gets easier, what gets harder, what we must keep doing because of this.
 | [0024](0024-window-functions.md) | SQL window functions (ROW_NUMBER, RANK, LAG, LEAD, running and moving aggregates), streamed over sorted rows without holding partitions (amends 0023) |
 | [0025](0025-gnome-style.md) | PAVI follows GNOME's libadwaita style: neutral greys, the blue accent, 6 and 12 px corners; the grid keeps its density (amends 0010) |
 | [0026](0026-summary-charts.md) | Charts summarize every row by a group (counts, sums, averages, date periods, top N with Other), through the grid's filter |
+| [0027](0027-point-and-click-filters.md) | Point-and-click filters: a column's values to tick, ranges, date presets and text tests in a dialog; chips for the filter's parts; `starts with` / `ends with`; column-name suggestions |

@@ -4081,3 +4081,119 @@ fn summary_charts_explain_too_many_groups() {
         "{error}"
     );
 }
+
+fn poll_column_filter_until_listed(app: &mut PaviApp) {
+    for _ in 0..2_000 {
+        app.poll_column_filter();
+        if !app.column_filter.as_ref().is_some_and(|dialog| {
+            matches!(dialog.values, crate::column_filter::ValueList::Loading(_))
+        }) {
+            return;
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+    panic!("the column's values were not counted");
+}
+
+fn listed_values(app: &PaviApp) -> Vec<(Option<String>, u64)> {
+    match &app.column_filter.as_ref().unwrap().values {
+        crate::column_filter::ValueList::Loaded(list) => list.clone(),
+        _ => panic!("values not listed"),
+    }
+}
+
+#[test]
+fn column_filter_dialog_filters_by_values_and_ranges() {
+    let (_directory, source, path) = source(80);
+    let mut app = make_app(source, path);
+    // Even ids are alpha, odd ones beta.
+    app.header_action = Some(HeaderAction::Filter(1));
+    app.apply_header_action(&egui::Context::default());
+    poll_column_filter_until_listed(&mut app);
+    assert_eq!(
+        listed_values(&app),
+        [
+            (Some("alpha".to_owned()), 40),
+            (Some("beta".to_owned()), 40)
+        ]
+    );
+    app.column_filter
+        .as_mut()
+        .unwrap()
+        .left_out
+        .insert(Some("beta".to_owned()));
+    app.apply_column_filter();
+    assert!(app.column_filter.is_none());
+    poll_until_idle(&mut app);
+    assert_eq!(app.filter_input, "name == alpha");
+    assert_eq!(app.filtered.as_ref().unwrap().total(), Some(40));
+    assert_eq!(app.filtered_columns(), ["name"]);
+
+    // A range on another column joins it; the values listed are those the
+    // name filter lets through.
+    app.open_column_filter(0);
+    poll_column_filter_until_listed(&mut app);
+    assert_eq!(listed_values(&app).len(), 40);
+    let dialog = app.column_filter.as_mut().unwrap();
+    dialog.low = "10".to_owned();
+    dialog.high = "20".to_owned();
+    app.apply_column_filter();
+    poll_until_idle(&mut app);
+    assert_eq!(app.filter_input, "name == alpha AND id >= 10 AND id <= 20");
+    assert_eq!(app.filtered.as_ref().unwrap().total(), Some(6));
+
+    // Reopened, the dialog shows its column's tests.
+    app.open_column_filter(0);
+    let dialog = app.column_filter.as_ref().unwrap();
+    assert_eq!((dialog.low.as_str(), dialog.high.as_str()), ("10", "20"));
+    // Clearing the column keeps the other column's test.
+    app.close_column_filter();
+    app.open_column_filter(1);
+    poll_column_filter_until_listed(&mut app);
+    app.column_filter.as_mut().unwrap().left_out.clear();
+    app.apply_column_filter();
+    poll_until_idle(&mut app);
+    assert_eq!(app.filter_input, "id >= 10 AND id <= 20");
+
+    // A chip's × takes its part out; the last one shows every row.
+    app.remove_filter_part(0);
+    poll_until_idle(&mut app);
+    assert_eq!(app.filter_input, "id <= 20");
+    app.remove_filter_part(0);
+    assert_eq!(app.filter_input, "");
+    assert!(app.active_filter().is_none());
+}
+
+#[test]
+fn column_filter_dialog_explains_its_limits() {
+    let (_directory, source, path) = source(10_001);
+    let mut app = make_app(source, path);
+    app.open_column_filter(0);
+    poll_column_filter_until_listed(&mut app);
+    assert!(matches!(
+        app.column_filter.as_ref().unwrap().values,
+        crate::column_filter::ValueList::TooMany
+    ));
+    // A bound that isn't a number is caught before the filter runs.
+    app.column_filter.as_mut().unwrap().low = "ten".to_owned();
+    app.apply_column_filter();
+    let error = app
+        .column_filter
+        .as_ref()
+        .and_then(|dialog| dialog.error.clone())
+        .unwrap_or_default();
+    assert!(error.contains("ten"), "{error}");
+}
+
+#[test]
+fn profile_values_add_to_the_filter() {
+    let (_directory, source, path) = source(80);
+    let mut app = make_app(source, path);
+    app.filter_input = "id < 10".to_owned();
+    app.apply_filter();
+    poll_until_idle(&mut app);
+    app.filter_to_value("name", "beta");
+    poll_until_idle(&mut app);
+    assert_eq!(app.filter_input, "id < 10 AND name == beta");
+    assert_eq!(app.filtered.as_ref().unwrap().total(), Some(5));
+}

@@ -13,6 +13,7 @@ Each budget is a named constant. Change it in one place and update this table.
 | UI loaded pages | 8 pages | `pavi::pages::MAX_LOADED_PAGES` |
 | Page size | 4,096 rows | `parquet_reader::page::PAGE_ROWS` |
 | Filter/SQL/sort result window | 8 batches (~32k rows); a jump keeps 2,048 rows above its target | `pavi::results::MAX_FILTERED_BATCHES`, `JUMP_CONTEXT_ROWS` |
+| Column filter dialog (ADR 0027) | the values listed: one GROUP BY under the group budget (10,000 values / 8 MB), cancelled when the dialog closes; a filter names at most 56 values | `GroupBudget`, `column_filter::MAX_LISTED_VALUES`, `MAX_CHOSEN_VALUES` |
 | Filter match count (ADR 0012, 0016) | One `u64` per row group of the file (the footer's list), no other buffer; row groups the statistics settle are not read. Counted in chunks on all workers but two at once, each task holding one reader and one batch of the filter's columns | `ParquetSource::count_matches_in_row_groups`, `results::COUNT_FREE_WORKERS`, `MIN/MAX_COUNT_CHUNK_ROWS` |
 | Sort rows in memory (larger sorts spill, ADR 0005); also the size of one spilled run | 1,048,576 rows / 128 MB (the bytes counted three times: the rows, their sorted copy and the concatenation; four times, plus 16 bytes a row per key, when two or more keys with a text or other non-numeric one are sorted through Arrow's row format, for the encoded keys) | `SortBudget::DEFAULT_MAX_ROWS`, `DEFAULT_MAX_BYTES` |
 | Sort spill files | 32 GiB per sort; a killed process's folder is removed at the next app or CLI start (ADR 0017) | `spill::MAX_SPILL_BYTES` |

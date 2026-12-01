@@ -401,10 +401,33 @@ impl PaviApp {
         const LEFT: i8 = 28;
         const RIGHT: i8 = 26;
         let width = ui.available_width().clamp(120.0, 620.0) - f32::from(LEFT + RIGHT);
+        let id = egui::Id::new("filter_search");
+        // Column names for the word being typed (ADR 0027); Tab takes the first.
+        let names = self
+            .dataset
+            .as_ref()
+            .map(|dataset| dataset.column_names.clone())
+            .unwrap_or_default();
+        let focused = ui.memory(|memory| memory.has_focus(id));
+        let suggestions = if focused || self.filter_suggestions_hovered {
+            crate::column_filter::filter_suggestions(&self.filter_input, &names)
+        } else {
+            Vec::new()
+        };
+        let mut completed = None;
+        if focused
+            && let Some(first) = suggestions.first()
+            && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Tab))
+        {
+            completed = Some(first.clone());
+        }
         let response = ui.add_enabled(
             available.enabled(ToolbarCommand::Filter),
             egui::TextEdit::singleline(&mut self.filter_input)
-                .id(egui::Id::new("filter_search"))
+                .id(id)
+                // While column names are offered, Tab takes one instead of
+                // moving to the next control.
+                .lock_focus(!suggestions.is_empty())
                 .desired_width(width)
                 .min_size(egui::vec2(width, theme::HEADER_CONTROL_HEIGHT))
                 .vertical_align(Align::Center)
@@ -420,6 +443,36 @@ impl PaviApp {
             response.rect.min - egui::vec2(f32::from(LEFT), 0.0),
             response.rect.max + egui::vec2(f32::from(RIGHT), 0.0),
         );
+        self.filter_suggestions_hovered = false;
+        if completed.is_none() && !suggestions.is_empty() {
+            let area = egui::Area::new(id.with("suggestions"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(rect.left_bottom() + egui::vec2(0.0, 4.0))
+                .show(ui.ctx(), |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.set_min_width(220.0);
+                        for (index, name) in suggestions.iter().enumerate() {
+                            let hint = if index == 0 { "Tab" } else { "" };
+                            if widgets::menu_item(ui, name, hint).clicked() {
+                                completed = Some(name.clone());
+                            }
+                        }
+                    });
+                });
+            self.filter_suggestions_hovered = area.response.contains_pointer();
+        }
+        if let Some(name) = completed {
+            self.filter_input = crate::column_filter::complete(&self.filter_input, &name);
+            self.filter_suggestions_hovered = false;
+            response.request_focus();
+            let end = egui::text::CCursor::new(self.filter_input.chars().count());
+            if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), id) {
+                state
+                    .cursor
+                    .set_char_range(Some(egui::text::CCursorRange::one(end)));
+                state.store(ui.ctx(), id);
+            }
+        }
         widgets::icon(
             ui,
             egui::pos2(rect.left() + 15.0, rect.center().y),
