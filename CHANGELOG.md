@@ -26,6 +26,7 @@ matches the tag as the GitHub Release notes, so write entries for users.
 - Filters take `starts with` and `ends with`, e.g. `city starts with "San"`.
 
 ### Changed
+- The dark theme's fifth chart colour is GNOME's yellow instead of a pale pink that was hard to tell from grey.
 - A query that prepares rows (a join, a subquery, a calculation) shows "preparing rows" and its progress; a calculation used to stay at 0% until it finished.
 
 ## [0.9.0] - 2026-12-01
