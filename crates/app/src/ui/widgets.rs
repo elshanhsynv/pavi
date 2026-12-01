@@ -60,6 +60,10 @@ const SWITCH_SIZE: Vec2 = Vec2::new(36.0, 20.0);
 const SWITCH_RADIUS: u8 = 10;
 const SWITCH_KNOB_INSET: f32 = 2.5;
 const SWITCH_LABEL_WIDTH: f32 = 320.0;
+/// An accent swatch in the file menu: its circle and the ring around the
+/// chosen one.
+const SWATCH_SIZE: f32 = 22.0;
+const SWATCH_RADIUS: f32 = 8.0;
 /// Width of the label in a "label  value" row.
 const DETAIL_LABEL_WIDTH: f32 = 88.0;
 
@@ -579,6 +583,36 @@ pub fn window_button(ui: &mut egui::Ui, glyph: Icon, label: &str, danger: bool) 
     ui.painter()
         .circle_filled(rect.center(), theme::WINDOW_BUTTON_CIRCLE / 2.0, fill);
     icon(ui, rect.center(), glyph, ink);
+    response.on_hover_text(label)
+}
+
+/// A round swatch of an accent colour; the chosen one has a ring.
+pub fn accent_swatch(ui: &mut egui::Ui, color: Color32, chosen: bool, label: &str) -> Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(SWATCH_SIZE), egui::Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::RadioButton,
+            ui.is_enabled(),
+            chosen,
+            label,
+        )
+    });
+    let painter = ui.painter();
+    painter.circle_filled(rect.center(), SWATCH_RADIUS, color);
+    if chosen || response.hovered() {
+        painter.circle_stroke(
+            rect.center(),
+            SWATCH_RADIUS + 2.5,
+            Stroke::new(
+                1.5_f32,
+                if chosen {
+                    theme::text()
+                } else {
+                    theme::input_border()
+                },
+            ),
+        );
+    }
     response.on_hover_text(label)
 }
 

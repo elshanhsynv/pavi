@@ -66,6 +66,73 @@ impl<'de> Deserialize<'de> for ThemeChoice {
     }
 }
 
+/// The accent colour the user picked (ADR 0025): GNOME's nine, and oak,
+/// PAVI's accent before the GNOME look.
+#[derive(Clone, Copy, Debug, Default, Serialize, Eq, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Accent {
+    #[default]
+    Blue,
+    Teal,
+    Green,
+    Yellow,
+    Orange,
+    Red,
+    Pink,
+    Purple,
+    Slate,
+    Oak,
+}
+
+impl Accent {
+    /// Every accent, in the order the file menu shows them.
+    pub const ALL: [Self; 10] = [
+        Self::Blue,
+        Self::Teal,
+        Self::Green,
+        Self::Yellow,
+        Self::Orange,
+        Self::Red,
+        Self::Pink,
+        Self::Purple,
+        Self::Slate,
+        Self::Oak,
+    ];
+
+    /// Its place in [`Self::ALL`], which is also its place in the
+    /// palette tables of `ui::theme`.
+    pub const fn index(self) -> usize {
+        self as usize
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Blue => "Blue",
+            Self::Teal => "Teal",
+            Self::Green => "Green",
+            Self::Yellow => "Yellow",
+            Self::Orange => "Orange",
+            Self::Red => "Red",
+            Self::Pink => "Pink",
+            Self::Purple => "Purple",
+            Self::Slate => "Slate",
+            Self::Oak => "Oak",
+        }
+    }
+}
+
+/// An unknown name (from a newer version, or a hand edit) reads as blue
+/// instead of discarding the whole session.
+impl<'de> Deserialize<'de> for Accent {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let name = String::deserialize(deserializer)?;
+        Ok(Self::ALL
+            .into_iter()
+            .find(|accent| accent.label().eq_ignore_ascii_case(&name))
+            .unwrap_or_default())
+    }
+}
+
 /// A SQL query the user saved under a name.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(default)]
@@ -146,6 +213,7 @@ pub struct Preferences {
     pub chart_visible: bool,
     pub grid_layouts: Vec<GridLayoutPreference>,
     pub theme: ThemeChoice,
+    pub accent: Accent,
     /// Interface zoom, 1 for the normal size.
     pub zoom: f32,
 }
@@ -157,6 +225,7 @@ impl Default for Preferences {
             chart_visible: false,
             grid_layouts: Vec::new(),
             theme: ThemeChoice::default(),
+            accent: Accent::default(),
             zoom: 1.0,
         }
     }
@@ -674,6 +743,28 @@ mod tests {
         assert!(ThemeChoice::System.is_light(Some(true)));
         assert!(!ThemeChoice::System.is_light(Some(false)));
         assert!(!ThemeChoice::System.is_light(None));
+    }
+
+    #[test]
+    fn keeps_the_accent_and_reads_unknown_ones_as_blue() {
+        for accent in Accent::ALL {
+            let json = serde_json::to_string(&accent).unwrap_or_default();
+            assert_eq!(serde_json::from_str::<Accent>(&json).ok(), Some(accent));
+        }
+        assert_eq!(
+            serde_json::from_str::<Accent>("\"oak\"").ok(),
+            Some(Accent::Oak)
+        );
+        assert_eq!(
+            serde_json::from_str::<Accent>("\"mauve\"").ok(),
+            Some(Accent::Blue)
+        );
+        for (index, accent) in Accent::ALL.into_iter().enumerate() {
+            assert_eq!(accent.index(), index);
+        }
+        // A session saved before accents existed reads as blue.
+        let preferences: Preferences = serde_json::from_str("{}").unwrap_or_default();
+        assert_eq!(preferences.accent, Accent::Blue);
     }
 
     #[test]

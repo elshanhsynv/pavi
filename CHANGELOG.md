@@ -7,6 +7,9 @@ matches the tag as the GitHub Release notes, so write entries for users.
 
 ## [Unreleased]
 
+### Added
+- An accent colour choice in the file menu, next to the theme: GNOME's nine accent colours (blue, teal, green, yellow, orange, red, pink, purple and slate) and Oak, PAVI's accent before the GNOME look. It colours selections, switched-on tools, switches, the primary button and the logo, in both themes, and is remembered between sessions.
+
 ### Changed
 - PAVI draws its text in Inter, the typeface GNOME's own font is built on, so it looks the same on Windows, macOS and Linux. The system font still covers characters Inter lacks, such as Chinese, Japanese and Korean. The font's licence (SIL Open Font License) is in the release archives under `licenses/`. Icons are redrawn in GNOME's style: a little larger and bolder, a three-line Sort icon, a sidebar icon for the Inspector, and smaller window-button symbols. Columns start 120 px wide instead of 110, so a name and its type label still fit in Inter; widths you have set are kept.
 - The Profile, Compare, Import options, Charts and Keyboard shortcuts windows look like GNOME dialogs, with their settings grouped on rounded cards. Settings that are on or off (Full value, As text, Show types, Pin header, 1,000 separators, the header-line choice and Read every column as text) are now GNOME-style switches instead of checkboxes.
