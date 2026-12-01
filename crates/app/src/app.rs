@@ -166,6 +166,8 @@ pub(crate) struct PaviApp {
     column_filter: Option<crate::column_filter::ColumnFilter>,
     /// The Summarize dialog (ADR 0028).
     summarize: crate::summarize::SummarizeState,
+    /// The Add column dialog (ADR 0030).
+    formula: crate::formula::FormulaState,
     /// The totals of the last selection added up, while it stays the same.
     selection_totals: Option<(
         crate::state::SelectionRange,
@@ -249,6 +251,8 @@ enum HeaderAction {
     Filter(usize),
     /// Open the Summarize dialog grouping rows by this column.
     Summarize(String),
+    /// Open the Add column dialog, starting from this source column.
+    AddColumn(usize),
     /// Add an analysis of a source column, as a SQL query (ADR 0029).
     Analyze(usize, crate::analysis::Analysis),
 }
@@ -430,6 +434,7 @@ impl PaviApp {
             profile: ProfileState::default(),
             column_filter: None,
             summarize: crate::summarize::SummarizeState::default(),
+            formula: crate::formula::FormulaState::default(),
             selection_totals: None,
             filter_suggestions_hovered: false,
             session_store,
@@ -938,6 +943,7 @@ impl PaviApp {
         self.close_column_filter();
         self.summarize.cancel();
         self.summarize = crate::summarize::SummarizeState::default();
+        self.formula = crate::formula::FormulaState::default();
         self.cancel_tab_work();
         self.pending_view = None;
         self.show_safe_full_selection = false;
@@ -1145,6 +1151,7 @@ impl PaviApp {
             Some(HeaderAction::CountValues(source)) => self.count_values(source),
             Some(HeaderAction::Filter(source)) => self.open_column_filter(source),
             Some(HeaderAction::Summarize(column)) => self.open_summarize(Some(column)),
+            Some(HeaderAction::AddColumn(source)) => self.open_formula(Some(source)),
             Some(HeaderAction::Analyze(source, analysis)) => self.run_analysis(source, analysis),
             Some(HeaderAction::Pin(count)) => {
                 self.column_layout.set_pinned(count);
@@ -2655,14 +2662,12 @@ impl PaviApp {
         Some(totals)
     }
 
-    /// The order rows run in for a running total or a change: the grid's sort,
-    /// else the file's first date or timestamp column.
-    pub(in crate::app) fn analysis_order(&self) -> Vec<(String, SortDirection)> {
+    /// The grid's sort keys, by column name.
+    pub(in crate::app) fn sort_order(&self) -> Vec<(String, SortDirection)> {
         let Some(dataset) = &self.dataset else {
             return Vec::new();
         };
-        let keys = self
-            .sort_keys()
+        self.sort_keys()
             .iter()
             .filter_map(|key| {
                 dataset
@@ -2670,10 +2675,19 @@ impl PaviApp {
                     .get(key.column)
                     .map(|name| (name.clone(), key.direction))
             })
-            .collect::<Vec<_>>();
+            .collect()
+    }
+
+    /// The order rows run in for a running total or a change: the grid's sort,
+    /// else the file's first date or timestamp column.
+    pub(in crate::app) fn analysis_order(&self) -> Vec<(String, SortDirection)> {
+        let keys = self.sort_order();
         if !keys.is_empty() {
             return keys;
         }
+        let Some(dataset) = &self.dataset else {
+            return Vec::new();
+        };
         let schema = dataset.source.schema();
         schema
             .fields()
@@ -3217,6 +3231,7 @@ impl eframe::App for PaviApp {
         self.show_chart_window(ctx);
         self.show_column_filter_window(ctx);
         self.show_summarize_window(ctx);
+        self.show_formula_window(ctx);
         self.show_file_profile_window(ctx);
         self.show_compare_window(ctx);
         self.show_import_window(ctx);

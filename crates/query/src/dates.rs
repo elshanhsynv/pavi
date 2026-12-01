@@ -3,13 +3,14 @@
 //! as wall-clock times in the column's time zone (UTC for `NOW()`), so a day
 //! or month starts where people expect it to.
 
-use std::sync::Arc;
+use std::{fmt::Write as _, sync::Arc};
 
 use anyhow::{Context, Result, anyhow, bail};
 use arrow_array::{Array, ArrayRef, Int64Array, TimestampMicrosecondArray, timezone::Tz};
 use arrow_schema::{DataType, TimeUnit};
 use chrono::{
     DateTime, Datelike, Duration, Months, NaiveDate, NaiveDateTime, TimeZone, Timelike, Utc,
+    format::{Fixed, Item, StrftimeItems},
 };
 
 /// A calendar unit for `DATE_TRUNC` and `DATE_DIFF`.
@@ -195,6 +196,63 @@ impl Clock {
         let micros: ArrayRef = Arc::new(micros.with_timezone_opt(zone));
         Ok(arrow_cast::cast(&micros, target)?)
     }
+}
+
+/// Characters a `STRFTIME` format may have.
+const MAX_FORMAT_LEN: usize = 64;
+
+/// Checks a `STRFTIME` format before anything is read: chrono's specifiers
+/// (`%Y`, `%m`, `%d`, `%B`, `%A`, `%H`, …), and none for a time zone, which a
+/// wall-clock time doesn't have.
+pub fn check_format(format: &str) -> Result<()> {
+    if format.len() > MAX_FORMAT_LEN {
+        bail!("a date format has at most {MAX_FORMAT_LEN} characters");
+    }
+    for item in StrftimeItems::new(format) {
+        match item {
+            Item::Error => bail!(
+                "'{format}' is not a date format; use %Y (year), %m (month), %d (day), %B \
+                 (month name), %A (weekday), %H:%M (time) and so on"
+            ),
+            Item::Fixed(
+                Fixed::TimezoneName
+                | Fixed::TimezoneOffset
+                | Fixed::TimezoneOffsetColon
+                | Fixed::TimezoneOffsetDoubleColon
+                | Fixed::TimezoneOffsetTripleColon
+                | Fixed::TimezoneOffsetColonZ
+                | Fixed::TimezoneOffsetZ
+                | Fixed::RFC2822
+                | Fixed::RFC3339,
+            ) => bail!("a date format shows the wall-clock time, without a time zone (%z, %Z)"),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// `STRFTIME(values, format)`: each date or timestamp as text, on its
+/// wall-clock time in the column's time zone.
+pub fn format(values: &ArrayRef, format: &str) -> Result<ArrayRef> {
+    check_format(format)?;
+    if *values.data_type() == DataType::Null {
+        return Ok(arrow_array::new_null_array(&DataType::Utf8, values.len()));
+    }
+    let items = StrftimeItems::new(format).collect::<Vec<_>>();
+    let clock = Clock::for_type(values.data_type())?;
+    let mut texts = arrow_array::builder::StringBuilder::new();
+    for value in clock.local(values)? {
+        match value {
+            Some(value) => {
+                let mut text = String::new();
+                write!(text, "{}", value.format_with_items(items.iter()))
+                    .map_err(|_| anyhow!("'{format}' can't format {value}"))?;
+                texts.append_value(text);
+            }
+            None => texts.append_null(),
+        }
+    }
+    Ok(Arc::new(texts.finish()))
 }
 
 /// The start of the `unit` a wall-clock time is in.

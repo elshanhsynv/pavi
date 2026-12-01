@@ -23,8 +23,14 @@ use crate::sql::{SqlColumn, parse_column};
 /// Nodes one calculation may have: a long or deeply nested expression in
 /// untrusted SQL is refused before it is walked any further.
 pub const MAX_EXPR_NODES: usize = 256;
-/// Arguments of `CONCAT` and `COALESCE`.
+/// Arguments of `CONCAT`, `COALESCE`, `GREATEST` and `LEAST`.
 pub const MAX_FUNCTION_ARGS: usize = 16;
+
+/// Every function a calculation can call, for messages and help.
+pub const FUNCTION_NAMES: &str = "LOWER, UPPER, TRIM, LTRIM, RTRIM, LENGTH, SUBSTRING, LEFT, \
+     RIGHT, POSITION, CONCAT, REPLACE, ABS, ROUND, FLOOR, CEIL, POWER, SQRT, GREATEST, LEAST, \
+     COALESCE, NULLIF, IF, YEAR, QUARTER, MONTH, DAY, HOUR, MINUTE, SECOND, DAYOFWEEK, \
+     MONTHNAME, DAYNAME, STRFTIME, DATE_TRUNC, DATE_DIFF, NOW and CURRENT_DATE";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Literal {
@@ -103,6 +109,34 @@ pub enum Function {
     Now(i64),
     /// `CURRENT_DATE`: the day the query was written (UTC), in days since 1970.
     Today(i32),
+    /// `LTRIM(text)`: spaces taken off the start.
+    Ltrim,
+    /// `RTRIM(text)`: spaces taken off the end.
+    Rtrim,
+    /// `LEFT(text, n)`: the first `n` characters.
+    Left,
+    /// `RIGHT(text, n)`: the last `n` characters.
+    Right,
+    /// `POSITION(part IN text)`, `STRPOS(text, part)`: where `part` first
+    /// starts in `text`, counting characters from 1; 0 when it isn't there.
+    /// Arguments are (text, part).
+    Position,
+    /// `FLOOR(x)`: the whole number at or below.
+    Floor,
+    /// `CEIL(x)`: the whole number at or above.
+    Ceil,
+    /// `POWER(x, y)`: `x` to the power `y`.
+    Power,
+    /// `SQRT(x)`: the square root; NULL below 0.
+    Sqrt,
+    /// `GREATEST(a, b, …)`: the largest value, ignoring NULLs.
+    Greatest,
+    /// `LEAST(a, b, …)`: the smallest value, ignoring NULLs.
+    Least,
+    /// `STRFTIME(value, format)`: a date or timestamp as text, with a format
+    /// in quotes (`'%Y-%m'`); `MONTHNAME` and `DAYNAME` are this with `%B`
+    /// and `%A`.
+    Strftime,
 }
 
 impl Function {
@@ -244,6 +278,48 @@ impl<C> Expr<C> {
 /// function (`… OVER (…)`) it contains: names the column that will hold its
 /// result.
 pub(crate) type AggregateHook<'a> = &'a mut dyn FnMut(&ast::Function) -> Result<SqlColumn>;
+
+/// Checks a calculation written on its own, as the Add column dialog takes
+/// it (ADR 0030), over a file with `schema`: the type of its result, or what
+/// is wrong with it. Reads nothing, so it can run as the user types.
+pub fn check(text: &str, schema: &Schema) -> Result<DataType> {
+    use sqlparser::{dialect::GenericDialect, parser::Parser, tokenizer::Token};
+    if text.trim().is_empty() {
+        bail!("write a calculation, such as price * qty");
+    }
+    let mut parser = Parser::new(&GenericDialect {}).try_with_sql(text)?;
+    let expression = parser.parse_expr()?;
+    let rest = parser.peek_token();
+    if rest.token != Token::EOF {
+        bail!("the calculation ends before {}", rest.token);
+    }
+    let resolve = |column: &SqlColumn| -> Result<usize> {
+        if column.table.is_some() {
+            bail!("write {} without a table name", column.name);
+        }
+        let fields = schema.fields();
+        if let Some(index) = fields.iter().position(|field| field.name() == &column.name) {
+            return Ok(index);
+        }
+        let mut matches = fields
+            .iter()
+            .enumerate()
+            .filter(|(_, field)| field.name().eq_ignore_ascii_case(&column.name));
+        match (matches.next(), matches.next()) {
+            (Some((index, _)), None) => Ok(index),
+            (Some(_), Some(_)) => bail!(
+                "{} matches more than one column; write it in double quotes, as it is spelled",
+                column.name
+            ),
+            (None, _) => bail!(
+                "there is no column {}; a name with spaces or capitals goes in double quotes, \
+                 and text in single quotes",
+                column.name
+            ),
+        }
+    };
+    parse(&expression)?.map_columns(&resolve)?.data_type(schema)
+}
 
 /// Parses a calculation from sqlparser's AST. A plain column becomes
 /// [`Expr::Column`]; aggregates are refused (see [`parse_with`]).
@@ -519,17 +595,72 @@ fn parse_node(
             }
             call("SUBSTRING", args)?
         }
+        ast::Expr::Trim { .. }
+        | ast::Expr::Ceil { .. }
+        | ast::Expr::Floor { .. }
+        | ast::Expr::Position { .. }
+        | ast::Expr::Extract { .. } => {
+            let (name, args) = function_form(expression)?;
+            let args = args
+                .into_iter()
+                .map(|arg| Ok(*child(arg)?))
+                .collect::<Result<Vec<_>>>()?;
+            call(&name, args)?
+        }
+        other => bail!("this calculation is not supported: {other}"),
+    })
+}
+
+/// `' '`: what `TRIM(LEADING ' ' FROM x)` takes off, the one thing it can.
+fn is_spaces(what: &ast::Expr) -> bool {
+    matches!(what, ast::Expr::Value(value)
+        if matches!(&value.value, Value::SingleQuotedString(text)
+            if !text.is_empty() && text.chars().all(|c| c == ' ')))
+}
+
+/// A function SQL writes with its own syntax (`TRIM(LEADING ' ' FROM x)`,
+/// `CEIL(x)`, `POSITION(a IN b)`, `EXTRACT(YEAR FROM x)`), as the function's
+/// name and its arguments. Kept out of `parse_node`, which recurses once per
+/// part of a calculation.
+#[inline(never)]
+fn function_form(expression: &ast::Expr) -> Result<(String, Vec<&ast::Expr>)> {
+    Ok(match expression {
         ast::Expr::Trim {
             expr,
-            trim_where: None,
-            trim_what: None,
+            trim_where,
+            trim_what,
             trim_characters: None,
-        } => call("TRIM", vec![*child(expr)?])?,
+        } if trim_what.as_deref().is_none_or(is_spaces) => {
+            let name = match trim_where {
+                Some(ast::TrimWhereField::Leading) => "LTRIM",
+                Some(ast::TrimWhereField::Trailing) => "RTRIM",
+                Some(ast::TrimWhereField::Both) | None => "TRIM",
+            };
+            (name.to_owned(), vec![expr.as_ref()])
+        }
         ast::Expr::Trim { .. } => {
-            bail!("TRIM takes one argument; LEADING, TRAILING and characters are not supported")
+            bail!("TRIM takes spaces off; trimming other characters is not supported")
+        }
+        ast::Expr::Ceil { expr, field } | ast::Expr::Floor { expr, field } => {
+            let name = if matches!(expression, ast::Expr::Ceil { .. }) {
+                "CEIL"
+            } else {
+                "FLOOR"
+            };
+            if !matches!(
+                field,
+                ast::CeilFloorKind::DateTimeField(ast::DateTimeField::NoDateTime)
+            ) {
+                bail!("{name} takes one number; ROUND(x, digits) rounds to digits");
+            }
+            (name.to_owned(), vec![expr.as_ref()])
+        }
+        // `POSITION(part IN text)` is `STRPOS(text, part)`.
+        ast::Expr::Position { expr, r#in } => {
+            ("STRPOS".to_owned(), vec![r#in.as_ref(), expr.as_ref()])
         }
         ast::Expr::Extract { field, expr, .. } => {
-            call(&field.to_string().to_ascii_uppercase(), vec![*child(expr)?])?
+            (field.to_string().to_ascii_uppercase(), vec![expr.as_ref()])
         }
         other => bail!("this calculation is not supported: {other}"),
     })
@@ -575,7 +706,46 @@ fn parse_interval(interval: &ast::Interval) -> Result<crate::dates::Interval> {
 }
 
 /// A function call by name, with its arguments checked for count.
+// Kept out of `parse_node`, which recurses once per part of a calculation.
+#[inline(never)]
 fn call(name: &str, args: Vec<Expr<SqlColumn>>) -> Result<Expr<SqlColumn>> {
+    // Functions that are other calculations written shorter.
+    let count = args.len();
+    let wrong = |wanted: usize| anyhow!("{name} takes {wanted} arguments, not {count}");
+    match name {
+        // `IF(test, then, else)`: `CASE WHEN test THEN then ELSE else END`.
+        "IF" | "IIF" => {
+            let [test, then, otherwise] = <[_; 3]>::try_from(args).map_err(|_| wrong(3))?;
+            return Ok(Expr::Case {
+                branches: vec![(test, then)],
+                otherwise: Some(Box::new(otherwise)),
+            });
+        }
+        // `NULLIF(a, b)`: NULL when a = b, else a.
+        "NULLIF" => {
+            let [value, other] = <[_; 2]>::try_from(args).map_err(|_| wrong(2))?;
+            return Ok(Expr::Case {
+                branches: vec![(
+                    Expr::Binary {
+                        op: BinaryOp::Eq,
+                        left: Box::new(value.clone()),
+                        right: Box::new(other),
+                    },
+                    Expr::Literal(Literal::Null),
+                )],
+                otherwise: Some(Box::new(value)),
+            });
+        }
+        "MONTHNAME" | "DAYNAME" => {
+            let [value] = <[_; 1]>::try_from(args).map_err(|_| wrong(1))?;
+            let format = if name == "MONTHNAME" { "%B" } else { "%A" };
+            return Ok(Expr::Call {
+                function: Function::Strftime,
+                args: vec![value, Expr::Literal(Literal::Text(format.to_owned()))],
+            });
+        }
+        _ => {}
+    }
     let (function, arity) = match name {
         "LOWER" | "LCASE" => (Function::Lower, 1..=1),
         "UPPER" | "UCASE" => (Function::Upper, 1..=1),
@@ -595,11 +765,19 @@ fn call(name: &str, args: Vec<Expr<SqlColumn>>) -> Result<Expr<SqlColumn>> {
         "SECOND" => (Function::Second, 1..=1),
         "DAYOFWEEK" | "DOW" | "ISODOW" => (Function::DayOfWeek, 1..=1),
         "REPLACE" => (Function::Replace, 3..=3),
-        _ => bail!(
-            "unknown function {name}; calculations support LOWER, UPPER, TRIM, LENGTH, SUBSTRING, \
-             CONCAT, REPLACE, ABS, ROUND, COALESCE, YEAR, QUARTER, MONTH, DAY, HOUR, MINUTE, \
-             SECOND, DAYOFWEEK, DATE_TRUNC, DATE_DIFF, NOW and CURRENT_DATE"
-        ),
+        "LTRIM" => (Function::Ltrim, 1..=1),
+        "RTRIM" => (Function::Rtrim, 1..=1),
+        "LEFT" => (Function::Left, 2..=2),
+        "RIGHT" => (Function::Right, 2..=2),
+        "STRPOS" | "INSTR" => (Function::Position, 2..=2),
+        "FLOOR" => (Function::Floor, 1..=1),
+        "CEIL" | "CEILING" => (Function::Ceil, 1..=1),
+        "POWER" | "POW" => (Function::Power, 2..=2),
+        "SQRT" => (Function::Sqrt, 1..=1),
+        "GREATEST" => (Function::Greatest, 1..=MAX_FUNCTION_ARGS),
+        "LEAST" => (Function::Least, 1..=MAX_FUNCTION_ARGS),
+        "STRFTIME" => (Function::Strftime, 2..=2),
+        _ => bail!("unknown function {name}; calculations support {FUNCTION_NAMES}"),
     };
     if !arity.contains(&args.len()) {
         let expected = if arity.start() == arity.end() {
@@ -842,100 +1020,7 @@ impl Expr<usize> {
                     .iter()
                     .map(|arg| arg.data_type(schema))
                     .collect::<Result<Vec<_>>>()?;
-                let first = types.first().cloned().unwrap_or(DataType::Null);
-                match function {
-                    Function::Lower | Function::Upper | Function::Trim | Function::Concat => {
-                        if let Some(nested) = types.iter().find(|data_type| is_nested(data_type)) {
-                            bail!("{function:?} needs text, not {nested}");
-                        }
-                        DataType::Utf8
-                    }
-                    Function::Length => {
-                        if is_nested(&first) {
-                            bail!("LENGTH needs text, not {first}");
-                        }
-                        DataType::Int64
-                    }
-                    Function::Substr => {
-                        if let Some(bad) = types
-                            .get(1..)
-                            .unwrap_or_default()
-                            .iter()
-                            .find(|data_type| !is_integer(data_type))
-                        {
-                            bail!("SUBSTRING's start and length are whole numbers, not {bad}");
-                        }
-                        DataType::Utf8
-                    }
-                    Function::Abs => {
-                        if !is_number(&first) {
-                            bail!("ABS needs a number, not {first}");
-                        }
-                        numeric_type(&first, &first)
-                    }
-                    Function::Round => {
-                        if !is_number(&first) {
-                            bail!("ROUND needs a number, not {first}");
-                        }
-                        if let Some(digits) = args.get(1)
-                            && !matches!(digits, Expr::Literal(Literal::Int(_)))
-                        {
-                            bail!("ROUND's second argument is a whole number of digits");
-                        }
-                        numeric_type(&first, &first)
-                    }
-                    Function::Coalesce => common_type(&types).context("COALESCE")?,
-                    Function::Replace => {
-                        if let Some(nested) = types.iter().find(|data_type| is_nested(data_type)) {
-                            bail!("REPLACE needs text, not {nested}");
-                        }
-                        DataType::Utf8
-                    }
-                    Function::DateTrunc(_) | Function::Shift(_) => {
-                        if !crate::dates::is_date_or_time(&first) {
-                            bail!(
-                                "{} needs a date or timestamp, not {first}",
-                                function_name(*function)
-                            );
-                        }
-                        match function {
-                            Function::Shift(interval) => {
-                                crate::dates::shift_type(&first, *interval)
-                            }
-                            _ => crate::dates::trunc_type(&first),
-                        }
-                    }
-                    Function::DateDiff(_) => {
-                        if let Some(bad) = types
-                            .iter()
-                            .find(|data_type| !crate::dates::is_date_or_time(data_type))
-                        {
-                            bail!("DATE_DIFF needs dates or timestamps, not {bad}");
-                        }
-                        DataType::Int64
-                    }
-                    // Without a zone, so it compares with the timestamps most
-                    // files hold; the wall-clock time is UTC's.
-                    Function::Now(_) => {
-                        DataType::Timestamp(arrow_schema::TimeUnit::Microsecond, None)
-                    }
-                    Function::Today(_) => DataType::Date32,
-                    _ => {
-                        let time_of_day =
-                            matches!(first, DataType::Time32(_) | DataType::Time64(_));
-                        let wants_time = matches!(
-                            function,
-                            Function::Hour | Function::Minute | Function::Second
-                        );
-                        if !(is_temporal(&first)
-                            || (wants_time && time_of_day)
-                            || first == DataType::Null)
-                        {
-                            bail!("{function:?} needs a date or timestamp, not {first}");
-                        }
-                        DataType::Int32
-                    }
-                }
+                call_type(function, args, &types)?
             }
         })
     }
@@ -1028,6 +1113,154 @@ impl Expr<usize> {
             }
         })
     }
+}
+
+/// The type a function gives for arguments of `types`, after checking them.
+/// Kept out of [`Expr::data_type`], which recurses once per part.
+#[inline(never)]
+fn call_type(function: &Function, args: &[Expr<usize>], types: &[DataType]) -> Result<DataType> {
+    let first = types.first().cloned().unwrap_or(DataType::Null);
+    Ok(match function {
+        Function::Lower
+        | Function::Upper
+        | Function::Trim
+        | Function::Ltrim
+        | Function::Rtrim
+        | Function::Concat => {
+            if let Some(nested) = types.iter().find(|data_type| is_nested(data_type)) {
+                bail!("{function:?} needs text, not {nested}");
+            }
+            DataType::Utf8
+        }
+        Function::Length => {
+            if is_nested(&first) {
+                bail!("LENGTH needs text, not {first}");
+            }
+            DataType::Int64
+        }
+        Function::Substr => {
+            if let Some(bad) = types
+                .get(1..)
+                .unwrap_or_default()
+                .iter()
+                .find(|data_type| !is_integer(data_type))
+            {
+                bail!("SUBSTRING's start and length are whole numbers, not {bad}");
+            }
+            DataType::Utf8
+        }
+        Function::Abs => {
+            if !is_number(&first) {
+                bail!("ABS needs a number, not {first}");
+            }
+            numeric_type(&first, &first)
+        }
+        Function::Round => {
+            if !is_number(&first) {
+                bail!("ROUND needs a number, not {first}");
+            }
+            if let Some(digits) = args.get(1)
+                && !matches!(digits, Expr::Literal(Literal::Int(_)))
+            {
+                bail!("ROUND's second argument is a whole number of digits");
+            }
+            numeric_type(&first, &first)
+        }
+        Function::Coalesce => common_type(types).context("COALESCE")?,
+        Function::Left | Function::Right => {
+            if is_nested(&first) {
+                bail!("{} needs text, not {first}", function_name(*function));
+            }
+            if let Some(count) = types.get(1)
+                && !is_integer(count)
+            {
+                bail!(
+                    "{}'s count of characters is a whole number, not {count}",
+                    function_name(*function)
+                );
+            }
+            DataType::Utf8
+        }
+        Function::Position => {
+            if let Some(nested) = types.iter().find(|data_type| is_nested(data_type)) {
+                bail!("POSITION needs text, not {nested}");
+            }
+            DataType::Int64
+        }
+        Function::Floor | Function::Ceil => {
+            if !is_number(&first) {
+                bail!("{} needs a number, not {first}", function_name(*function));
+            }
+            numeric_type(&first, &first)
+        }
+        Function::Power | Function::Sqrt => {
+            if let Some(bad) = types.iter().find(|data_type| !is_number(data_type)) {
+                bail!("{} needs numbers, not {bad}", function_name(*function));
+            }
+            DataType::Float64
+        }
+        Function::Greatest | Function::Least => {
+            let common = common_type(types).context(function_name(*function))?;
+            if is_nested(&common) {
+                bail!("{} can't compare {common} values", function_name(*function));
+            }
+            common
+        }
+        Function::Strftime => {
+            if !(crate::dates::is_date_or_time(&first) || first == DataType::Null) {
+                bail!("STRFTIME needs a date or timestamp, not {first}");
+            }
+            match args.get(1) {
+                Some(Expr::Literal(Literal::Text(format))) => {
+                    crate::dates::check_format(format)?;
+                }
+                _ => bail!("STRFTIME's format is text in quotes, such as '%Y-%m'"),
+            }
+            DataType::Utf8
+        }
+        Function::Replace => {
+            if let Some(nested) = types.iter().find(|data_type| is_nested(data_type)) {
+                bail!("REPLACE needs text, not {nested}");
+            }
+            DataType::Utf8
+        }
+        Function::DateTrunc(_) | Function::Shift(_) => {
+            if !crate::dates::is_date_or_time(&first) {
+                bail!(
+                    "{} needs a date or timestamp, not {first}",
+                    function_name(*function)
+                );
+            }
+            match function {
+                Function::Shift(interval) => crate::dates::shift_type(&first, *interval),
+                _ => crate::dates::trunc_type(&first),
+            }
+        }
+        Function::DateDiff(_) => {
+            if let Some(bad) = types
+                .iter()
+                .find(|data_type| !crate::dates::is_date_or_time(data_type))
+            {
+                bail!("DATE_DIFF needs dates or timestamps, not {bad}");
+            }
+            DataType::Int64
+        }
+        // Without a zone, so it compares with the timestamps most
+        // files hold; the wall-clock time is UTC's.
+        Function::Now(_) => DataType::Timestamp(arrow_schema::TimeUnit::Microsecond, None),
+        Function::Today(_) => DataType::Date32,
+        _ => {
+            let time_of_day = matches!(first, DataType::Time32(_) | DataType::Time64(_));
+            let wants_time = matches!(
+                function,
+                Function::Hour | Function::Minute | Function::Second
+            );
+            if !(is_temporal(&first) || (wants_time && time_of_day) || first == DataType::Null) {
+                bail!("{function:?} needs a date or timestamp, not {first}");
+            }
+            DataType::Int32
+        }
+    })
 }
 
 // ---------------------------------------------------------------- evaluation
@@ -1233,6 +1466,110 @@ fn call_function(
             values.get(1).context("DATE_DIFF needs an end")?,
         )?,
         Function::Shift(interval) => crate::dates::shift(interval, first, result)?,
+        Function::Ltrim => map_text(first, |text| text.trim_start().to_owned())?,
+        Function::Rtrim => map_text(first, |text| text.trim_end().to_owned())?,
+        Function::Left | Function::Right => {
+            let text = as_string(first)?;
+            let count = as_int64(values.get(1).context("LEFT and RIGHT need a count")?)?;
+            Arc::new(
+                text.iter()
+                    .zip(count.iter())
+                    .map(|(text, count)| {
+                        let (text, count) = (text?, count?);
+                        let count = usize::try_from(count.max(0)).unwrap_or(usize::MAX);
+                        Some(if function == Function::Left {
+                            text.chars().take(count).collect::<String>()
+                        } else {
+                            let skip = text.chars().count().saturating_sub(count);
+                            text.chars().skip(skip).collect()
+                        })
+                    })
+                    .collect::<StringArray>(),
+            )
+        }
+        Function::Position => {
+            let text = as_string(first)?;
+            let part = as_string(values.get(1).context("POSITION needs what to find")?)?;
+            Arc::new(
+                text.iter()
+                    .zip(part.iter())
+                    .map(|(text, part)| {
+                        let (text, part) = (text?, part?);
+                        let position = match text.find(part) {
+                            Some(byte) => text
+                                .get(..byte)
+                                .map_or(0, |before| before.chars().count())
+                                .saturating_add(1),
+                            None => 0,
+                        };
+                        i64::try_from(position).ok()
+                    })
+                    .collect::<Int64Array>(),
+            )
+        }
+        Function::Floor | Function::Ceil => match result {
+            DataType::Int64 => to_type(first, result)?,
+            _ => {
+                let rounding = if function == Function::Floor {
+                    f64::floor
+                } else {
+                    f64::ceil
+                };
+                Arc::new(float64(first)?.unary::<_, arrow_array::types::Float64Type>(rounding))
+            }
+        },
+        Function::Power | Function::Sqrt => {
+            let base = float64(first)?;
+            let exponent = match values.get(1) {
+                Some(exponent) => Some(float64(exponent)?),
+                None => None,
+            };
+            Arc::new(
+                (0..rows)
+                    .map(|row| {
+                        if base.is_null(row) {
+                            return None;
+                        }
+                        let value = match &exponent {
+                            Some(exponent) if exponent.is_null(row) => return None,
+                            Some(exponent) => base.value(row).powf(exponent.value(row)),
+                            None => base.value(row).sqrt(),
+                        };
+                        // No answer (the root of -1) or too large: NULL.
+                        value.is_finite().then_some(value)
+                    })
+                    .collect::<Float64Array>(),
+            )
+        }
+        Function::Greatest | Function::Least => {
+            let mut combined = to_type(first, result)?;
+            for value in values.get(1..).unwrap_or_default() {
+                let value = to_type(value, result)?;
+                let better = if function == Function::Greatest {
+                    arrow_ord::cmp::gt(&value, &combined)?
+                } else {
+                    arrow_ord::cmp::lt(&value, &combined)?
+                };
+                // NULLs are passed over: a value replaces NULL, and a NULL
+                // comparison keeps what there is.
+                let better = if better.null_count() == 0 {
+                    better
+                } else {
+                    arrow_select::filter::prep_null_mask_filter(&better)
+                };
+                let missing = arrow_arith::boolean::is_null(combined.as_ref())?;
+                let take = arrow_arith::boolean::or(&better, &missing)?;
+                combined = arrow_select::zip::zip(&take, &value, &combined)?;
+            }
+            combined
+        }
+        Function::Strftime => {
+            let format = match args.get(1) {
+                Some(Expr::Literal(Literal::Text(format))) => format,
+                _ => bail!("STRFTIME's format is text in quotes"),
+            };
+            crate::dates::format(first, format)?
+        }
         Function::Lower => map_text(first, str::to_lowercase)?,
         Function::Upper => map_text(first, str::to_uppercase)?,
         Function::Trim => map_text(first, |text| text.trim().to_owned())?,
@@ -1367,6 +1704,14 @@ fn function_name(function: Function) -> &'static str {
         Function::DateDiff(_) => "DATE_DIFF",
         Function::Shift(_) => "± INTERVAL",
         Function::Replace => "REPLACE",
+        Function::Left => "LEFT",
+        Function::Right => "RIGHT",
+        Function::Floor => "FLOOR",
+        Function::Ceil => "CEIL",
+        Function::Power => "POWER",
+        Function::Sqrt => "SQRT",
+        Function::Greatest => "GREATEST",
+        Function::Least => "LEAST",
         _ => "this function",
     }
 }
@@ -1490,6 +1835,114 @@ mod tests {
                 .to_string()
                 .contains("arithmetic needs numbers")
         );
+    }
+
+    #[test]
+    fn calculates_the_spreadsheet_functions() {
+        let cases: &[(&str, [Option<&str>; 3])] = &[
+            ("LEFT(name, 3)", [Some(" Ün"), Some("abc"), None]),
+            ("RIGHT(name, 2)", [Some("e "), Some("bc"), None]),
+            ("RIGHT(name, 0)", [Some(""), Some(""), None]),
+            ("LEFT(name, -1)", [Some(""), Some(""), None]),
+            (
+                "LTRIM(name) || '|'",
+                [Some("Ünïcode |"), Some("abc|"), None],
+            ),
+            (
+                "'|' || RTRIM(name)",
+                [Some("| Ünïcode"), Some("|abc"), None],
+            ),
+            (
+                "TRIM(LEADING ' ' FROM name) || '|'",
+                [Some("Ünïcode |"), Some("abc|"), None],
+            ),
+            ("POSITION('c' IN name)", [Some("5"), Some("3"), None]),
+            ("STRPOS(name, 'z')", [Some("0"), Some("0"), None]),
+            ("INSTR(name, 'ï')", [Some("4"), Some("0"), None]),
+            (
+                "IF(qty > 3, 'many', 'few')",
+                [Some("many"), Some("few"), Some("many")],
+            ),
+            (
+                "IIF(price IS NULL, 0, price)",
+                [Some("2.5"), Some("10"), Some("0")],
+            ),
+            ("NULLIF(qty, 0)", [Some("4"), None, Some("7")]),
+            (
+                "10 / NULLIF(qty, 0)",
+                [Some("2.5"), None, Some("1.4285714285714286")],
+            ),
+            ("FLOOR(price)", [Some("2"), Some("10"), None]),
+            ("CEIL(price)", [Some("3"), Some("10"), None]),
+            ("CEILING(-price)", [Some("-2"), Some("-10"), None]),
+            ("FLOOR(qty)", [Some("4"), Some("0"), Some("7")]),
+            ("POWER(qty, 2)", [Some("16"), Some("0"), Some("49")]),
+            (
+                "SQRT(qty)",
+                [Some("2"), Some("0"), Some("2.6457513110645907")],
+            ),
+            ("SQRT(qty - 5)", [None, None, Some("1.4142135623730951")]),
+            (
+                "GREATEST(qty, price, 3)",
+                [Some("4"), Some("10"), Some("7")],
+            ),
+            ("LEAST(qty, price)", [Some("2.5"), Some("0"), Some("7")]),
+            ("GREATEST(NULL, price)", [Some("2.5"), Some("10"), None]),
+            ("MONTHNAME(day)", [Some("February"), Some("December"), None]),
+            ("DAYNAME(day)", [Some("Thursday"), Some("Sunday"), None]),
+            (
+                "STRFTIME(day, '%Y-%m')",
+                [Some("2024-02"), Some("2023-12"), None],
+            ),
+            (
+                "STRFTIME(day, '%d %b %Y')",
+                [Some("29 Feb 2024"), Some("31 Dec 2023"), None],
+            ),
+        ];
+        for (sql, expected) in cases {
+            let result = eval(sql).unwrap_or_else(|error| panic!("{sql}: {error:#}"));
+            assert_eq!(result, texts(expected), "{sql}");
+        }
+        for (sql, message) in [
+            ("LEFT(name)", "LEFT takes 2 arguments, not 1"),
+            ("LEFT(name, price)", "count of characters is a whole number"),
+            ("IF(qty > 3, 1)", "IF takes 3 arguments, not 2"),
+            ("NULLIF(qty)", "NULLIF takes 2 arguments, not 1"),
+            ("SQRT(name)", "SQRT needs numbers"),
+            ("FLOOR(price, 1)", "FLOOR takes one number"),
+            ("STRFTIME(qty, '%Y')", "STRFTIME needs a date or timestamp"),
+            ("STRFTIME(day, name)", "format is text in quotes"),
+            ("STRFTIME(day, '%Q')", "is not a date format"),
+            ("STRFTIME(day, '%Y %z')", "without a time zone"),
+            (
+                "TRIM(BOTH 'x' FROM name)",
+                "trimming other characters is not supported",
+            ),
+            ("SHOUT(name)", "calculations support LOWER"),
+        ] {
+            let error = eval(sql).unwrap_err().to_string();
+            assert!(error.contains(message), "{sql}: {error}");
+        }
+    }
+
+    #[test]
+    fn checks_a_calculation_written_on_its_own() {
+        let schema = batch().schema();
+        assert_eq!(check("price * qty", &schema).unwrap(), DataType::Float64);
+        assert_eq!(check("UPPER(NAME)", &schema).unwrap(), DataType::Utf8);
+        assert_eq!(check("YEAR(\"day\")", &schema).unwrap(), DataType::Int32);
+        for (text, message) in [
+            ("", "write a calculation"),
+            ("price *", "Expected"),
+            ("price qty", "ends before qty"),
+            ("cost * 2", "there is no column cost"),
+            ("t.price", "without a table name"),
+            ("SUM(price)", "is an aggregate"),
+            ("name * 2", "arithmetic needs numbers"),
+        ] {
+            let error = format!("{:#}", check(text, &schema).unwrap_err());
+            assert!(error.contains(message), "{text}: {error}");
+        }
     }
 
     #[test]

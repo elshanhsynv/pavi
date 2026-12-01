@@ -2,6 +2,7 @@ pub mod charts;
 pub mod column_filter;
 pub mod compare;
 pub mod file_profile;
+pub mod formula;
 pub mod grid;
 pub mod import;
 pub mod inspector;

@@ -341,8 +341,8 @@ fn calculates_in_select_where_group_by_and_order_by() {
             "arithmetic needs numbers",
         ),
         (
-            "SELECT LEFT(carrier, 2) FROM dataset",
-            "unknown function LEFT",
+            "SELECT SOUNDEX(carrier) FROM dataset",
+            "unknown function SOUNDEX",
         ),
     ] {
         let error = SqlAst::parse(sql)

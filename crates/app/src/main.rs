@@ -11,6 +11,7 @@ mod compare;
 mod copy;
 mod export;
 mod find;
+mod formula;
 mod import;
 mod inspector;
 mod logging;
