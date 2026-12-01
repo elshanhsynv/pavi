@@ -20,8 +20,15 @@ pub struct Palette {
     pub panel: Color32,
     /// Grid header and resting control fill.
     pub header: Color32,
-    /// A control or header under the pointer.
+    /// A control or header under the pointer, and the track of a
+    /// segmented switch.
     pub hover: Color32,
+    /// The chosen option of a segmented switch, raised above its track.
+    pub raised: Color32,
+    /// The round minimize, maximize and close buttons, at rest and under
+    /// the pointer (close turns `close_hover`).
+    pub window_button: Color32,
+    pub window_button_hover: Color32,
     /// Panel, popup and window outlines, and dividers.
     pub border: Color32,
     /// Outlines of things to type into or click: text fields, buttons,
@@ -78,6 +85,9 @@ pub const DARK: Palette = Palette {
     panel: Color32::from_rgb(46, 46, 50),
     header: Color32::from_rgb(40, 40, 44),
     hover: Color32::from_rgb(60, 60, 65),
+    raised: Color32::from_rgb(85, 85, 91),
+    window_button: Color32::from_rgb(60, 60, 65),
+    window_button_hover: Color32::from_rgb(77, 77, 83),
     border: Color32::from_rgb(61, 61, 66),
     input_border: Color32::from_rgb(124, 124, 132),
     grid_line: Color32::from_rgb(42, 42, 46),
@@ -113,6 +123,9 @@ pub const LIGHT: Palette = Palette {
     panel: Color32::from_rgb(235, 235, 237),
     header: Color32::from_rgb(243, 243, 244),
     hover: Color32::from_rgb(220, 220, 223),
+    raised: Color32::from_rgb(255, 255, 255),
+    window_button: Color32::from_rgb(220, 220, 223),
+    window_button_hover: Color32::from_rgb(203, 203, 207),
     border: Color32::from_rgb(212, 212, 216),
     input_border: Color32::from_rgb(130, 130, 137),
     grid_line: Color32::from_rgb(235, 235, 237),
@@ -167,6 +180,15 @@ pub fn header() -> Color32 {
 }
 pub fn hover() -> Color32 {
     palette().hover
+}
+pub fn raised() -> Color32 {
+    palette().raised
+}
+pub fn window_button() -> Color32 {
+    palette().window_button
+}
+pub fn window_button_hover() -> Color32 {
+    palette().window_button_hover
 }
 pub fn border() -> Color32 {
     palette().border
@@ -256,8 +278,10 @@ pub fn chart_bar() -> Color32 {
 }
 
 // Widget sizes (not spacing; see `spacing.rs`).
-/// The single top bar.
-pub const BAR_HEIGHT: f32 = 40.0;
+/// The single top bar: GNOME's header bar height.
+pub const BAR_HEIGHT: f32 = 46.0;
+/// Buttons, switches and the filter box in the header bar.
+pub const HEADER_CONTROL_HEIGHT: f32 = 34.0;
 /// Height of the tab strip under the top bar.
 pub const TAB_BAR_HEIGHT: f32 = 32.0;
 /// The status bar.
@@ -274,8 +298,10 @@ pub const WINDOW_RADIUS: u8 = 12;
 pub const SECTION_ROW_HEIGHT: f32 = 28.0;
 /// "Label  value" rows and list rows in the Inspector.
 pub const DETAIL_ROW_HEIGHT: f32 = 20.0;
-/// The minimize, maximize and close buttons in the top bar.
-pub const WINDOW_BUTTON_WIDTH: f32 = 44.0;
+/// The minimize, maximize and close buttons in the top bar: each takes
+/// this much width and draws a circle of `WINDOW_BUTTON_CIRCLE` in it.
+pub const WINDOW_BUTTON_WIDTH: f32 = 36.0;
+pub const WINDOW_BUTTON_CIRCLE: f32 = 24.0;
 
 /// Font family for semibold text. Always registered by `apply`.
 const STRONG_FAMILY: &str = "strong";
@@ -597,6 +623,13 @@ mod tests {
             assert!(contrast(palette.on_accent, palette.accent_fill) >= 4.5);
             assert!(contrast(palette.on_close_hover, palette.close_hover) >= 4.5);
             assert!(contrast(palette.text, palette.selected) >= 4.5);
+            // Segmented switch labels, on the chosen option and on the track.
+            assert!(contrast(palette.text, palette.raised) >= 4.5);
+            assert!(contrast(palette.text, palette.hover) >= 4.5);
+            // Window button icons on their circles.
+            for circle in [palette.window_button, palette.window_button_hover] {
+                assert!(contrast(palette.text, circle) >= 4.5);
+            }
         }
     }
 

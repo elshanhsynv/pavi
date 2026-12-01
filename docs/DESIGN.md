@@ -6,7 +6,7 @@ icons and shared controls in `crates/app/src/ui/widgets.rs`. This file explains 
 
 ## Principles
 
-1. **Data first.** The grid takes the space and runs edge to edge. Chrome is one 40 px top bar, one 26 px status bar and the Inspector; it stays thin and quiet.
+1. **Data first.** The grid takes the space and runs edge to edge. Chrome is one 46 px header bar (GNOME's height), one 26 px status bar and the Inspector; it stays thin and quiet.
 2. **Dense but readable.** Developer-tool density: 13 px text, 24 px rows, small gaps.
 3. **Always responsive.** The UI never freezes on data work. Anything not ready shows a placeholder (`…` in a cell, a spinner or status text) and fills in when it arrives.
 4. **Say what happened.** Errors and limits appear where the user acted (under the filter box, in the SQL workspace, in the grid) and in the status bar, in plain words with the limit that was hit and what to do next.
@@ -24,6 +24,8 @@ Each token is a field of `Palette` (`theme::DARK`, `theme::LIGHT`), read in UI c
 | `panel()` | Bars, the Inspector, popups and windows |
 | `header()` | Grid header, resting control fill, the row of the selected cell |
 | `hover()` | A control or header under the pointer |
+| `raised()` | The chosen option of a `segmented` switch, raised on its `hover()` track |
+| `window_button()`, `window_button_hover()` | The round window buttons' circles, at rest and under the pointer |
 | `border()` | Panel, popup and window outlines, dividers |
 | `input_border()` | Outlines of things to type into or click: text fields, buttons, checkboxes, dropdowns, `segmented` (egui's resting and open widget stroke). At least 3:1 on every surface |
 | `grid_line()` | Lines between grid cells |
@@ -47,7 +49,7 @@ Each token is a field of `Palette` (`theme::DARK`, `theme::LIGHT`), read in UI c
 ## Spacing and sizes
 
 - Spacing uses the `Spacing` scale only: `None 0`, `Xs 2`, `Sm 4`, `Md 8`, `Lg 12` px. Use `Spacing::Md.px()`, `.margin()`, `.symmetric()`, `.vec()`; never a raw number for a gap or padding.
-- Widget sizes are separate from spacing and live in `theme.rs`: top bar 40 px (`BAR_HEIGHT`), status bar 26 px (`STATUS_HEIGHT`), buttons, inputs and menu rows 26 px (`CONTROL_HEIGHT`), corner radius 6 px for controls, menu rows and selected cells (`RADIUS`) and 12 px for windows, popups and menus (`WINDOW_RADIUS`), Inspector section titles 28 px (`SECTION_ROW_HEIGHT`) and their "label  value" and list rows 20 px (`DETAIL_ROW_HEIGHT`), window buttons 44 px wide (`WINDOW_BUTTON_WIDTH`). A size used by one painted piece only is a named constant at the top of its file (for example `FACTS_WIDTH` and `JUMP_BOX_WIDTH` in `status.rs`, `TAB_ICON_SPACE` in `tabs.rs`); never a bare number in the drawing code. Grid rows are 24 px and the header row 28 px; the custom row scrollbar is 12 px; egui scrollbars are 10 px.
+- Widget sizes are separate from spacing and live in `theme.rs`: header bar 46 px (`BAR_HEIGHT`) with 34 px buttons, switches and filter box (`HEADER_CONTROL_HEIGHT`; the bar sets `interact_size.y`, and `tool_button`, `menu` and `segmented` take the larger of it and `CONTROL_HEIGHT`), status bar 26 px (`STATUS_HEIGHT`), buttons, inputs and menu rows 26 px (`CONTROL_HEIGHT`), corner radius 6 px for controls, menu rows and selected cells (`RADIUS`) and 12 px for windows, popups and menus (`WINDOW_RADIUS`), Inspector section titles 28 px (`SECTION_ROW_HEIGHT`) and their "label  value" and list rows 20 px (`DETAIL_ROW_HEIGHT`), window buttons 44 px wide (`WINDOW_BUTTON_WIDTH`). A size used by one painted piece only is a named constant at the top of its file (for example `FACTS_WIDTH` and `JUMP_BOX_WIDTH` in `status.rs`, `TAB_ICON_SPACE` in `tabs.rs`); never a bare number in the drawing code. Grid rows are 24 px and the header row 28 px; the custom row scrollbar is 12 px; egui scrollbars are 10 px.
 - The row-number gutter is as wide as the last row number needs (44 px minimum). Numeric columns are right-aligned so digits line up.
 - The Inspector opens 280 px wide and can be dragged between 240 and 460 px.
 - Column widths are 72–480 px (`MIN_COLUMN_WIDTH`, `MAX_COLUMN_WIDTH`). `ColumnLayout` holds them: dragging a column edge in the grid, the Columns menu, Fit width and Reset all set its width, and the grid draws what it holds (`column_table_id`).
@@ -72,8 +74,8 @@ The text font comes from the system, read once before the first frame (`app::app
 - `tool_button`: flat button with an icon, a label or both, and a switched-on state.
 - `primary_button`: the one filled button of a view.
 - `menu`, `menu_item`, `menu_caption`, `close_menu`: a top-bar button with a popup below it, and its rows.
-- `segmented`: a switch between a few options: Grid / SQL, and the chart source and type.
-- `window_button`, `divider`: top-bar pieces.
+- `segmented`: a switch between a few options (Grid / SQL, the chart source and type, the theme), drawn as GNOME's toggle group: a `hover()` track with the chosen option raised in `raised()`.
+- `window_button`, `divider`: top-bar pieces. Window buttons are GNOME's round ones: a 24 px circle (`WINDOW_BUTTON_CIRCLE`) in a 36 px wide slot (`WINDOW_BUTTON_WIDTH`), `window_button()` at rest and `window_button_hover()` under the pointer; close turns `close_hover()` with an `on_close_hover()` cross.
 - `elided`: one line of text cut with "…" at a width (tool buttons, tabs).
 - `section`, `detail`: collapsible Inspector sections and their "label  value" rows.
 - `error`: error text in the one error color.
