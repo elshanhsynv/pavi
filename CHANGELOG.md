@@ -8,6 +8,7 @@ matches the tag as the GitHub Release notes, so write entries for users.
 ## [Unreleased]
 
 ### Changed
+- PAVI now looks like a GNOME app: neutral grey surfaces instead of warm ones, GNOME's blue as the accent instead of oak, and rounder corners (6 px on buttons and fields, 12 px on windows, popups and menus). Chart series start with the blue and follow GNOME's orange, teal, green, red and purple, still easy to tell apart with colour blindness. The data grid keeps its compact rows.
 - Sorting large files is faster: 15–20% for most sorts, and up to 40% for a sort by text and another column (`category, user_id` on 5 million rows: 2.6 s instead of 4.4 s). Sorts that spill to disk write their temporary files faster, and several sort keys with text among them are compared in one step.
 
 ### Fixed

@@ -10,7 +10,7 @@ icons and shared controls in `crates/app/src/ui/widgets.rs`. This file explains 
 2. **Dense but readable.** Developer-tool density: 13 px text, 24 px rows, small gaps.
 3. **Always responsive.** The UI never freezes on data work. Anything not ready shows a placeholder (`…` in a cell, a spinner or status text) and fills in when it arrives.
 4. **Say what happened.** Errors and limits appear where the user acted (under the filter box, in the SQL workspace, in the grid) and in the status bar, in plain words with the limit that was hit and what to do next.
-5. **One palette type, one accent.** Warm surfaces (graphite in the dark theme, paper in the light one) and a single oak accent. Dark is the default; Light and System are picked in the file menu (ADR 0010). Do not add per-widget colors or "light only" tweaks; extend `Palette`, which gives every colour a dark and a light value.
+5. **GNOME's look, one accent.** PAVI follows GNOME's libadwaita style (ADR 0025): neutral grey surfaces, the GNOME blue accent, 6 px corners on controls and 12 px on windows and popups. The grid keeps its density; roomier GNOME spacing is for the chrome. Dark is the default; Light and System are picked in the file menu (ADR 0010). Do not add per-widget colors or "light only" tweaks; extend `Palette`, which gives every colour a dark and a light value.
 6. **One filled button per view.** `primary_button` marks the main action (Browse, Run, Draw chart); everything else is a flat `tool_button` or a menu.
 
 ## Color tokens (`ui/theme.rs`)
@@ -30,15 +30,16 @@ Each token is a field of `Palette` (`theme::DARK`, `theme::LIGHT`), read in UI c
 | `text()` | Primary text |
 | `muted()` | Secondary text, labels, resting icons, `null` cells |
 | `disabled()` | Disabled controls and text, `…` placeholders |
-| `accent()` | Focus and selection outline, switched-on tools, the primary button |
-| `on_accent()` | Text and icons on an `accent()` fill |
+| `accent()` | Focus and selection outline, switched-on tools, the text cursor, SQL keywords, chart bars |
+| `accent_fill()` | The accent as a fill: the primary button. Deeper than `accent()` so `on_accent()` text is 4.5:1 on it |
+| `on_accent()` | Text and icons on an `accent_fill()` fill |
 | `selected()` | Selected cells, switched-on tools |
 | `error()` | Errors, everywhere |
 | `success()` | The idle status dot |
 | `close_hover()` | The window close button under the pointer |
 | `on_close_hover()` | The close icon on a `close_hover()` fill: light in both themes, at least 4.5:1 |
 | `type_number()`, `type_temporal()`, `type_bool()` | Type labels in grid headers and the schema list, by type family (other types use `muted()`) |
-| `chart_series()` (6), `chart_bar()`, `chart_grid()` | Chart series in order (the first Y column takes the first colour, also in the form's swatches and the legend): blue (`type_number`), oak (`accent`), rose, purple, teal, green. Each series differs from every other in lightness as well as hue, so a test holds every pair apart (ΔE ≥ 15) under protanopia, deuteranopia and tritanopia, and each at 3.5:1 on the plot. Then histogram bars and grid lines behind the marks |
+| `chart_series()` (6), `chart_bar()`, `chart_grid()` | Chart series in order (the first Y column takes the first colour, also in the form's swatches and the legend): blue (`accent`), then GNOME's orange, teal, green, red and purple. Each series differs from every other in lightness as well as hue, so a test holds every pair apart (ΔE ≥ 15) under protanopia, deuteranopia and tritanopia, and each at 3.5:1 on the plot. Then histogram bars and grid lines behind the marks |
 | `sql_keyword()`, `sql_function()`, `sql_string()`, `sql_number()`, `sql_muted()` | SQL editor highlighting; column names and `dataset` use `text()`, unknown names and comments `sql_muted()` so a typo stands out |
 
 **Rule:** UI code uses these `theme::*` functions only. A new color is a new `Palette` field with a dark and a light value, a one-line comment saying what it is for, and a function to read it.
@@ -46,7 +47,7 @@ Each token is a field of `Palette` (`theme::DARK`, `theme::LIGHT`), read in UI c
 ## Spacing and sizes
 
 - Spacing uses the `Spacing` scale only: `None 0`, `Xs 2`, `Sm 4`, `Md 8`, `Lg 12` px. Use `Spacing::Md.px()`, `.margin()`, `.symmetric()`, `.vec()`; never a raw number for a gap or padding.
-- Widget sizes are separate from spacing and live in `theme.rs`: top bar 40 px (`BAR_HEIGHT`), status bar 26 px (`STATUS_HEIGHT`), buttons, inputs and menu rows 26 px (`CONTROL_HEIGHT`), corner radius 4 px (`RADIUS`), Inspector section titles 28 px (`SECTION_ROW_HEIGHT`) and their "label  value" and list rows 20 px (`DETAIL_ROW_HEIGHT`), window buttons 44 px wide (`WINDOW_BUTTON_WIDTH`). A size used by one painted piece only is a named constant at the top of its file (for example `FACTS_WIDTH` and `JUMP_BOX_WIDTH` in `status.rs`, `TAB_ICON_SPACE` in `tabs.rs`); never a bare number in the drawing code. Grid rows are 24 px and the header row 28 px; the custom row scrollbar is 12 px; egui scrollbars are 10 px.
+- Widget sizes are separate from spacing and live in `theme.rs`: top bar 40 px (`BAR_HEIGHT`), status bar 26 px (`STATUS_HEIGHT`), buttons, inputs and menu rows 26 px (`CONTROL_HEIGHT`), corner radius 6 px for controls, menu rows and selected cells (`RADIUS`) and 12 px for windows, popups and menus (`WINDOW_RADIUS`), Inspector section titles 28 px (`SECTION_ROW_HEIGHT`) and their "label  value" and list rows 20 px (`DETAIL_ROW_HEIGHT`), window buttons 44 px wide (`WINDOW_BUTTON_WIDTH`). A size used by one painted piece only is a named constant at the top of its file (for example `FACTS_WIDTH` and `JUMP_BOX_WIDTH` in `status.rs`, `TAB_ICON_SPACE` in `tabs.rs`); never a bare number in the drawing code. Grid rows are 24 px and the header row 28 px; the custom row scrollbar is 12 px; egui scrollbars are 10 px.
 - The row-number gutter is as wide as the last row number needs (44 px minimum). Numeric columns are right-aligned so digits line up.
 - The Inspector opens 280 px wide and can be dragged between 240 and 460 px.
 - Column widths are 72–480 px (`MIN_COLUMN_WIDTH`, `MAX_COLUMN_WIDTH`). `ColumnLayout` holds them: dragging a column edge in the grid, the Columns menu, Fit width and Reset all set its width, and the grid draws what it holds (`column_table_id`).

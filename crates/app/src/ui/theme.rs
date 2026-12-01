@@ -5,7 +5,8 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-/// Every colour the UI uses. There are two: [`DARK`] and [`LIGHT`] (ADR 0010).
+/// Every colour the UI uses. There are two: [`DARK`] and [`LIGHT`] (ADR 0010),
+/// both in GNOME's libadwaita style (ADR 0025).
 /// UI code reads them through the functions below, never from a palette
 /// directly, so the whole app switches at once.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -35,9 +36,13 @@ pub struct Palette {
     pub muted: Color32,
     /// Disabled controls and text.
     pub disabled: Color32,
-    /// The one accent (oak): focus, selection outline, active tools, primary action.
+    /// The one accent (GNOME blue) as a line or text: focus, selection
+    /// outline, switched-on tools, SQL keywords, the text cursor.
     pub accent: Color32,
-    /// Text and icons on top of an `accent` fill.
+    /// The accent as a fill: the primary button. Deeper than `accent` so
+    /// `on_accent` stays legible on it in both themes.
+    pub accent_fill: Color32,
+    /// Text and icons on top of an `accent_fill`.
     pub on_accent: Color32,
     /// Selected rows, cells and switched-on tools.
     pub selected: Color32,
@@ -57,81 +62,83 @@ pub struct Palette {
     /// Boolean type labels.
     pub type_bool: Color32,
     /// Chart series, in order: the first Y column gets the first colour.
-    /// The first two are `type_number` and `accent`; the rest differ from
-    /// every other series in lightness too, so they stay apart for people
-    /// with colour blindness (a test checks this). Each is at least 3.5:1 on
-    /// `background`, the plot's ground.
+    /// The first is `accent`; then GNOME's orange, teal, green, red and
+    /// purple, each differing from every other series in lightness too, so
+    /// they stay apart for people with colour blindness (a test checks this).
+    /// Each is at least 3.5:1 on `background`, the plot's ground.
     pub chart_series: [Color32; 6],
     /// Chart grid lines behind the marks.
     pub chart_grid: Color32,
 }
 
-/// Warm graphite: the chrome recedes, the data stands out.
+/// GNOME's dark style (libadwaita): neutral greys, the blue accent (ADR 0025).
 pub const DARK: Palette = Palette {
-    background: Color32::from_rgb(20, 19, 18),
-    stripe: Color32::from_rgb(24, 23, 21),
-    panel: Color32::from_rgb(29, 28, 26),
-    header: Color32::from_rgb(37, 35, 33),
-    hover: Color32::from_rgb(50, 47, 43),
-    border: Color32::from_rgb(56, 53, 48),
-    input_border: Color32::from_rgb(115, 110, 101),
-    grid_line: Color32::from_rgb(35, 33, 31),
-    text: Color32::from_rgb(232, 228, 220),
-    muted: Color32::from_rgb(160, 153, 141),
-    disabled: Color32::from_rgb(100, 95, 87),
-    accent: Color32::from_rgb(226, 168, 92),
-    on_accent: Color32::from_rgb(33, 24, 12),
-    selected: Color32::from_rgb(64, 50, 31),
-    error: Color32::from_rgb(240, 122, 110),
-    success: Color32::from_rgb(132, 190, 130),
+    background: Color32::from_rgb(29, 29, 32),
+    stripe: Color32::from_rgb(34, 34, 38),
+    panel: Color32::from_rgb(46, 46, 50),
+    header: Color32::from_rgb(40, 40, 44),
+    hover: Color32::from_rgb(60, 60, 65),
+    border: Color32::from_rgb(61, 61, 66),
+    input_border: Color32::from_rgb(124, 124, 132),
+    grid_line: Color32::from_rgb(42, 42, 46),
+    text: Color32::from_rgb(255, 255, 255),
+    muted: Color32::from_rgb(166, 166, 173),
+    disabled: Color32::from_rgb(110, 110, 117),
+    accent: Color32::from_rgb(120, 174, 237),
+    accent_fill: Color32::from_rgb(28, 113, 216),
+    on_accent: Color32::from_rgb(255, 255, 255),
+    selected: Color32::from_rgb(36, 65, 102),
+    error: Color32::from_rgb(255, 123, 99),
+    success: Color32::from_rgb(87, 227, 137),
     close_hover: Color32::from_rgb(196, 58, 48),
-    on_close_hover: Color32::from_rgb(255, 250, 242),
-    type_number: Color32::from_rgb(132, 180, 228),
-    type_temporal: Color32::from_rgb(198, 164, 224),
-    type_bool: Color32::from_rgb(150, 204, 150),
+    on_close_hover: Color32::from_rgb(255, 255, 255),
+    type_number: Color32::from_rgb(95, 209, 196),
+    type_temporal: Color32::from_rgb(220, 138, 221),
+    type_bool: Color32::from_rgb(143, 240, 164),
     chart_series: [
-        Color32::from_rgb(132, 180, 228),
-        Color32::from_rgb(226, 168, 92),
-        Color32::from_rgb(207, 69, 111),
-        Color32::from_rgb(156, 87, 208),
-        Color32::from_rgb(194, 226, 226),
-        Color32::from_rgb(58, 135, 58),
+        Color32::from_rgb(120, 174, 237),
+        Color32::from_rgb(217, 127, 38),
+        Color32::from_rgb(67, 125, 118),
+        Color32::from_rgb(70, 216, 101),
+        Color32::from_rgb(239, 192, 186),
+        Color32::from_rgb(165, 89, 166),
     ],
-    chart_grid: Color32::from_rgb(44, 42, 39),
+    chart_grid: Color32::from_rgb(54, 54, 59),
 };
 
-/// Warm paper with the same oak accent, darkened so text in it stays legible.
+/// GNOME's light style (libadwaita): white view, grey chrome, the blue accent.
 pub const LIGHT: Palette = Palette {
-    background: Color32::from_rgb(253, 252, 249),
-    stripe: Color32::from_rgb(247, 245, 241),
-    panel: Color32::from_rgb(241, 238, 233),
-    header: Color32::from_rgb(232, 228, 222),
-    hover: Color32::from_rgb(220, 215, 207),
-    border: Color32::from_rgb(208, 202, 193),
-    input_border: Color32::from_rgb(134, 128, 119),
-    grid_line: Color32::from_rgb(232, 229, 223),
-    text: Color32::from_rgb(33, 31, 28),
-    muted: Color32::from_rgb(104, 98, 89),
-    disabled: Color32::from_rgb(160, 154, 145),
-    accent: Color32::from_rgb(140, 82, 14),
-    on_accent: Color32::from_rgb(255, 250, 242),
-    selected: Color32::from_rgb(244, 224, 194),
-    error: Color32::from_rgb(176, 40, 30),
-    success: Color32::from_rgb(52, 132, 62),
+    background: Color32::from_rgb(255, 255, 255),
+    stripe: Color32::from_rgb(246, 246, 247),
+    panel: Color32::from_rgb(235, 235, 237),
+    header: Color32::from_rgb(243, 243, 244),
+    hover: Color32::from_rgb(220, 220, 223),
+    border: Color32::from_rgb(212, 212, 216),
+    input_border: Color32::from_rgb(130, 130, 137),
+    grid_line: Color32::from_rgb(235, 235, 237),
+    text: Color32::from_rgb(46, 46, 51),
+    muted: Color32::from_rgb(102, 102, 108),
+    disabled: Color32::from_rgb(168, 168, 174),
+    accent: Color32::from_rgb(26, 98, 192),
+    accent_fill: Color32::from_rgb(28, 113, 216),
+    on_accent: Color32::from_rgb(255, 255, 255),
+    selected: Color32::from_rgb(219, 232, 250),
+    error: Color32::from_rgb(192, 28, 40),
+    success: Color32::from_rgb(38, 162, 105),
     close_hover: Color32::from_rgb(196, 58, 48),
-    on_close_hover: Color32::from_rgb(255, 250, 242),
-    type_number: Color32::from_rgb(30, 100, 170),
-    type_temporal: Color32::from_rgb(124, 72, 166),
-    type_bool: Color32::from_rgb(36, 106, 46),
+    on_close_hover: Color32::from_rgb(255, 255, 255),
+    type_number: Color32::from_rgb(26, 116, 128),
+    type_temporal: Color32::from_rgb(129, 61, 156),
+    type_bool: Color32::from_rgb(29, 116, 67),
     chart_series: [
-        Color32::from_rgb(30, 100, 170),
-        Color32::from_rgb(140, 82, 14),
-        Color32::from_rgb(185, 47, 100),
-        Color32::from_rgb(77, 45, 103),
-        Color32::from_rgb(13, 150, 150),
-        Color32::from_rgb(23, 69, 30),
+        Color32::from_rgb(26, 98, 192),
+        Color32::from_rgb(210, 110, 37),
+        Color32::from_rgb(36, 72, 77),
+        Color32::from_rgb(36, 155, 100),
+        Color32::from_rgb(174, 25, 36),
+        Color32::from_rgb(160, 124, 175),
     ],
-    chart_grid: Color32::from_rgb(226, 222, 215),
+    chart_grid: Color32::from_rgb(228, 228, 231),
 };
 
 /// Whether [`LIGHT`] is in use; set only by [`set_light`].
@@ -181,6 +188,9 @@ pub fn disabled() -> Color32 {
 }
 pub fn accent() -> Color32 {
     palette().accent
+}
+pub fn accent_fill() -> Color32 {
+    palette().accent_fill
 }
 pub fn on_accent() -> Color32 {
     palette().on_accent
@@ -256,8 +266,10 @@ pub const STATUS_HEIGHT: f32 = 26.0;
 pub const CONTROL_HEIGHT: f32 = 26.0;
 /// Width of the strips along the window edges that resize the window.
 pub const RESIZE_BORDER: f32 = 5.0;
-/// Corner radius of controls and popups.
-pub const RADIUS: u8 = 4;
+/// Corner radius of buttons, inputs, menu rows and selected cells.
+pub const RADIUS: u8 = 6;
+/// Corner radius of windows, popups and menus.
+pub const WINDOW_RADIUS: u8 = 12;
 /// The title row of a collapsible Inspector section.
 pub const SECTION_ROW_HEIGHT: f32 = 28.0;
 /// "Label  value" rows and list rows in the Inspector.
@@ -441,8 +453,8 @@ fn style(ctx: &egui::Context, light: bool) -> egui::Style {
     visuals.error_fg_color = palette.error;
     visuals.hyperlink_color = palette.accent;
     visuals.window_stroke = Stroke::new(1.0_f32, palette.border);
-    visuals.window_corner_radius = egui::CornerRadius::same(RADIUS + 2);
-    visuals.menu_corner_radius = egui::CornerRadius::same(RADIUS + 2);
+    visuals.window_corner_radius = egui::CornerRadius::same(WINDOW_RADIUS);
+    visuals.menu_corner_radius = egui::CornerRadius::same(WINDOW_RADIUS);
     visuals.selection.bg_fill = palette.selected;
     visuals.selection.stroke = Stroke::new(1.0_f32, palette.accent);
     visuals.text_cursor.stroke = Stroke::new(1.5_f32, palette.accent);
@@ -582,7 +594,7 @@ mod tests {
                     contrast(palette.input_border, surface)
                 );
             }
-            assert!(contrast(palette.on_accent, palette.accent) >= 4.5);
+            assert!(contrast(palette.on_accent, palette.accent_fill) >= 4.5);
             assert!(contrast(palette.on_close_hover, palette.close_hover) >= 4.5);
             assert!(contrast(palette.text, palette.selected) >= 4.5);
         }
@@ -651,9 +663,8 @@ mod tests {
     fn chart_series_stay_apart() {
         for palette in [&DARK, &LIGHT] {
             let series = palette.chart_series;
-            // The first two are the type colour for numbers and the accent.
-            assert_eq!(series[0], palette.type_number);
-            assert_eq!(series[1], palette.accent);
+            // The first is the accent.
+            assert_eq!(series[0], palette.accent);
             for (index, color) in series.iter().enumerate() {
                 // Marks on the plot: WCAG 1.4.11 non-text contrast, with room.
                 assert!(
