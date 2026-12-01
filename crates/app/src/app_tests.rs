@@ -4370,9 +4370,20 @@ fn ordered_analyses_ask_for_an_order() {
     assert!(app.analysis_order().is_empty());
     app.run_analysis(0, crate::analysis::Analysis::Change);
     assert_eq!(app.workspace, Workspace::Grid);
-    assert!(app.status.contains("sort the grid by a column first"), "{}", app.status);
+    assert!(
+        app.status.contains("sort the grid by a column first"),
+        "{}",
+        app.status
+    );
     // Sorted, the grid's order is used.
-    app.apply_sort(vec![SortSpec::new(0, SortDirection::Descending, NullOrder::Last)]);
+    app.apply_sort(vec![SortSpec::new(
+        0,
+        SortDirection::Descending,
+        NullOrder::Last,
+    )]);
     poll_until_idle(&mut app);
-    assert_eq!(app.analysis_order(), [("id".to_owned(), SortDirection::Descending)]);
+    assert_eq!(
+        app.analysis_order(),
+        [("id".to_owned(), SortDirection::Descending)]
+    );
 }
