@@ -4364,6 +4364,65 @@ fn column_analyses_run_as_window_queries() {
 }
 
 #[test]
+fn a_formula_adds_a_column_through_the_grid_filter_and_sort() {
+    let (_directory, source, path) = sales();
+    let mut app = make_app(source, path);
+    // From a column's menu, the formula starts with that column.
+    app.header_action = Some(HeaderAction::AddColumn(2));
+    app.apply_header_action(&egui::Context::default());
+    assert!(app.formula.visible);
+    assert_eq!(app.formula.formula, "amount");
+    let schema = app.dataset.as_ref().unwrap().source.schema();
+    assert_eq!(app.formula.check(&schema), &Ok("numbers".to_owned()));
+
+    // A name the file already has stays in the dialog.
+    app.formula.name = "Region".to_owned();
+    app.run_formula();
+    assert_eq!(app.workspace, Workspace::Grid);
+    assert!(app.formula.visible);
+    assert!(
+        app.formula
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("already a column named Region"))
+    );
+
+    app.formula.name = "Bucket".to_owned();
+    app.formula.formula = "IF(amount >= 50, 'high', 'low') || '-' || MONTHNAME(day)".to_owned();
+    app.run_formula();
+    assert!(!app.formula.visible);
+    assert_eq!(app.workspace, Workspace::Sql);
+    poll_until_idle(&mut app);
+    assert_eq!(app.sql_error, None, "{}", app.sql_input);
+    let rows = grid_rows(&app);
+    assert_eq!(rows.len(), 100);
+    assert_eq!(rows[0], "2024-01-01,r00,0,low-January");
+    assert_eq!(rows[99], "2024-04-09,null,99,high-April");
+
+    // Through the grid's filter, in the grid's order.
+    app.workspace = Workspace::Grid;
+    app.filter_input = "amount >= 90".to_owned();
+    app.apply_filter();
+    poll_until_idle(&mut app);
+    app.apply_sort(vec![SortSpec::new(
+        2,
+        SortDirection::Descending,
+        NullOrder::Last,
+    )]);
+    poll_until_idle(&mut app);
+    app.open_formula(None);
+    app.formula.name = "Third".to_owned();
+    app.formula.formula = "FLOOR(amount / 3)".to_owned();
+    app.run_formula();
+    poll_until_idle(&mut app);
+    assert_eq!(app.sql_error, None, "{}", app.sql_input);
+    let rows = grid_rows(&app);
+    assert_eq!(rows.len(), 10);
+    assert_eq!(rows[0], "2024-04-09,null,99,33");
+    assert_eq!(rows[9], "2024-03-31,r15,90,30");
+}
+
+#[test]
 fn ordered_analyses_ask_for_an_order() {
     let (_directory, source, path) = source(8);
     let mut app = make_app(source, path);

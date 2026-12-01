@@ -1146,6 +1146,12 @@ impl PaviApp {
                 {
                     chosen = Some(HeaderAction::Summarize(header.name.clone()));
                 }
+                if widgets::menu_item(ui, "Add a column with a formula…", "")
+                    .on_hover_text("A new column calculated from this one and others")
+                    .clicked()
+                {
+                    chosen = Some(HeaderAction::AddColumn(source));
+                }
                 if header.summable {
                     let ordered = !self.analysis_order().is_empty();
                     ui.separator();

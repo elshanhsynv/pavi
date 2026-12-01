@@ -797,6 +797,20 @@ impl PaviApp {
         }
         if ui
             .add_enabled_ui(available.enabled(ToolbarCommand::Charts), |ui| {
+                widgets::tool_button(ui, Some(Icon::Plus), "", self.formula.visible)
+            })
+            .inner
+            .on_hover_text("Add a column with a formula, such as price * qty")
+            .clicked()
+        {
+            if self.formula.visible {
+                self.formula.visible = false;
+            } else {
+                self.open_formula(None);
+            }
+        }
+        if ui
+            .add_enabled_ui(available.enabled(ToolbarCommand::Charts), |ui| {
                 widgets::tool_button(ui, Some(Icon::Table), "", self.summarize.visible)
             })
             .inner
