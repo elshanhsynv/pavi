@@ -434,6 +434,14 @@ fn system_fonts() -> Option<(egui::FontData, Option<egui::FontData>)> {
         })
 }
 
+/// Inter, the face GNOME's own UI font is built on, built into the app so
+/// text looks the same on every system (ADR 0025). SIL Open Font License:
+/// `assets/fonts/OFL.txt`, shipped beside the binaries in every release.
+const INTER_REGULAR: &[u8] = include_bytes!("../../assets/fonts/Inter-Regular.ttf");
+const INTER_SEMIBOLD: &[u8] = include_bytes!("../../assets/fonts/Inter-SemiBold.ttf");
+
+/// Inter first, then the system's UI font for the characters Inter lacks
+/// (Chinese, Japanese, Korean and other scripts), then egui's own fonts.
 fn fonts() -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
     let mut strong = fonts
@@ -456,6 +464,20 @@ fn fonts() -> egui::FontDefinitions {
             strong.insert(0, "ui-strong".to_owned());
         }
     }
+    fonts.font_data.insert(
+        "inter".to_owned(),
+        Arc::new(egui::FontData::from_static(INTER_REGULAR)),
+    );
+    fonts.font_data.insert(
+        "inter-strong".to_owned(),
+        Arc::new(egui::FontData::from_static(INTER_SEMIBOLD)),
+    );
+    fonts
+        .families
+        .entry(FontFamily::Proportional)
+        .or_default()
+        .insert(0, "inter".to_owned());
+    strong.insert(0, "inter-strong".to_owned());
     fonts
         .families
         .insert(FontFamily::Name(STRONG_FAMILY.into()), strong);
@@ -767,6 +789,28 @@ mod tests {
                 .any(|(regular, _)| regular.ends_with("DejaVuSans.ttf"))
         );
         assert_eq!(font_files("freebsd", &none), linux);
+    }
+
+    #[test]
+    fn inter_comes_first_with_the_system_font_behind_it() {
+        let fonts = fonts();
+        let first = |family: &FontFamily| {
+            fonts
+                .families
+                .get(family)
+                .and_then(|names| names.first())
+                .cloned()
+        };
+        assert_eq!(first(&FontFamily::Proportional).as_deref(), Some("inter"));
+        assert_eq!(
+            first(&FontFamily::Name(STRONG_FAMILY.into())).as_deref(),
+            Some("inter-strong")
+        );
+        // The bundled files are the real fonts, not placeholders.
+        for bytes in [INTER_REGULAR, INTER_SEMIBOLD] {
+            assert_eq!(bytes.get(..4), Some(&[0, 1, 0, 0][..]));
+            assert!(bytes.len() > 100_000);
+        }
     }
 
     #[test]
