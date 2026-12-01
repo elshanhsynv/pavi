@@ -35,6 +35,10 @@ pub struct Palette {
     pub window_button_hover: Color32,
     /// Panel, popup and window outlines, and dividers.
     pub border: Color32,
+    /// The 1 px line around PAVI's own window, where it draws its frame: a
+    /// defined edge against any desktop, as GNOME's windows have. At least
+    /// 1.5:1 on `panel` and `background` so it shows, and no more.
+    pub window_edge: Color32,
     /// Outlines of things to type into or click: text fields, buttons,
     /// checkboxes, dropdowns and segmented switches. At least 3:1 on every
     /// surface, so a field shows where it is (WCAG 1.4.11).
@@ -97,6 +101,7 @@ pub const DARK: Palette = Palette {
     window_button: Color32::from_rgb(60, 60, 65),
     window_button_hover: Color32::from_rgb(77, 77, 83),
     border: Color32::from_rgb(61, 61, 66),
+    window_edge: Color32::from_rgb(85, 85, 91),
     input_border: Color32::from_rgb(130, 130, 137),
     grid_line: Color32::from_rgb(42, 42, 46),
     text: Color32::from_rgb(255, 255, 255),
@@ -137,6 +142,7 @@ pub const LIGHT: Palette = Palette {
     window_button: Color32::from_rgb(220, 220, 223),
     window_button_hover: Color32::from_rgb(203, 203, 207),
     border: Color32::from_rgb(212, 212, 216),
+    window_edge: Color32::from_rgb(184, 184, 190),
     input_border: Color32::from_rgb(130, 130, 137),
     grid_line: Color32::from_rgb(235, 235, 237),
     text: Color32::from_rgb(46, 46, 51),
@@ -456,6 +462,9 @@ pub fn window_button() -> Color32 {
 }
 pub fn window_button_hover() -> Color32 {
     palette().window_button_hover
+}
+pub fn window_edge() -> Color32 {
+    palette().window_edge
 }
 pub fn border() -> Color32 {
     palette().border
@@ -921,6 +930,10 @@ mod tests {
             }
             assert!(contrast(palette.on_accent, palette.accent_fill) >= 4.5);
             assert!(contrast(palette.on_close_hover, palette.close_hover) >= 4.5);
+            // The window edge shows against the window it surrounds.
+            for surface in [palette.panel, palette.background] {
+                assert!(contrast(palette.window_edge, surface) >= 1.5);
+            }
             // A switch's knob on its track, off and on.
             for track in [palette.input_border, palette.switch_on] {
                 assert!(contrast(palette.on_accent, track) >= 3.0);
