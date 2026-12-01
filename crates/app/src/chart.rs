@@ -182,6 +182,8 @@ enum RawValue {
 /// Retains only compact, chart-ready values while query batches are released immediately.
 pub struct ChartAccumulator {
     config: ChartConfig,
+    /// The bar label of a null X value; `None` leaves such rows out.
+    empty_label: Option<String>,
     /// The Y columns in use: the config's, without empty names.
     series: Vec<String>,
     values: Vec<RawValue>,
@@ -215,12 +217,19 @@ impl ChartAccumulator {
         }
         Ok(Self {
             config,
+            empty_label: None,
             series,
             values: Vec::with_capacity(DEFAULT_POINT_LIMIT),
             x_axis: AxisFormat::Number,
             skipped_rows: 0,
             input_capped: false,
         })
+    }
+
+    /// Shows bars whose label is null as `label` instead of leaving them out.
+    pub fn with_empty_label(mut self, label: impl Into<String>) -> Self {
+        self.empty_label = Some(label.into());
+        self
     }
 
     /// Returns false when the bounded chart-input sample is full.
@@ -267,7 +276,7 @@ impl ChartAccumulator {
                         .iter()
                         .map(|y| numeric(y, row).map(finite))
                         .collect::<Result<Vec<_>>>()?;
-                    match label(x, row)? {
+                    match label(x, row)?.or_else(|| self.empty_label.clone()) {
                         Some(label) if values.iter().any(Option::is_some) => {
                             RawValue::Bar(label, values)
                         }
@@ -444,7 +453,9 @@ fn numeric_type(data_type: &DataType) -> bool {
 }
 
 fn label_type(data_type: &DataType) -> bool {
-    numeric_type(data_type) || matches!(data_type, DataType::Utf8)
+    numeric_type(data_type)
+        || parquet_reader::types::is_string(data_type)
+        || matches!(data_type, DataType::Boolean)
 }
 
 #[expect(
@@ -513,6 +524,10 @@ fn label(array: &ArrayRef, row: usize) -> Result<Option<String>> {
             .map(|values| Some(values.value(row).to_owned()))
             .map_or_else(|| bail!("invalid Arrow string array for chart column"), Ok);
     }
+    // Dates, times, other text layouts and booleans read as the grid shows them.
+    if !parquet_reader::types::is_numeric(array.data_type()) {
+        return parquet_reader::value::scalar_text(array.as_ref(), row);
+    }
     Ok(numeric(array, row)?.map(|value| value.to_string()))
 }
 
@@ -560,9 +575,274 @@ fn histogram(values: &[f64], bins: usize) -> Vec<HistogramBin> {
         .collect()
 }
 
+/// What a summary chart computes for each group (ADR 0026).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Measure {
+    Count,
+    Sum,
+    Average,
+    Min,
+    Max,
+}
+
+impl Measure {
+    pub const ALL: [Self; 5] = [Self::Count, Self::Sum, Self::Average, Self::Min, Self::Max];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Count => "Count rows",
+            Self::Sum => "Sum",
+            Self::Average => "Average",
+            Self::Min => "Minimum",
+            Self::Max => "Maximum",
+        }
+    }
+
+    fn sql(self) -> &'static str {
+        match self {
+            Self::Count => "COUNT",
+            Self::Sum => "SUM",
+            Self::Average => "AVG",
+            Self::Min => "MIN",
+            Self::Max => "MAX",
+        }
+    }
+
+    /// Whether it reads a column (all but counting rows).
+    pub fn needs_column(self) -> bool {
+        self != Self::Count
+    }
+
+    /// Whether the groups past the largest ones add up to one "Other" value.
+    pub fn adds_up(self) -> bool {
+        matches!(self, Self::Count | Self::Sum)
+    }
+}
+
+/// The period dates and timestamps are grouped by.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DateBucket {
+    Day,
+    Week,
+    Month,
+    Quarter,
+    Year,
+    /// Each value its own group.
+    Exact,
+}
+
+impl DateBucket {
+    pub const ALL: [Self; 6] = [
+        Self::Day,
+        Self::Week,
+        Self::Month,
+        Self::Quarter,
+        Self::Year,
+        Self::Exact,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Day => "Day",
+            Self::Week => "Week",
+            Self::Month => "Month",
+            Self::Quarter => "Quarter",
+            Self::Year => "Year",
+            Self::Exact => "Exact",
+        }
+    }
+
+    /// The `DATE_TRUNC` unit; `None` keeps each value.
+    fn unit(self) -> Option<&'static str> {
+        match self {
+            Self::Day => Some("day"),
+            Self::Week => Some("week"),
+            Self::Month => Some("month"),
+            Self::Quarter => Some("quarter"),
+            Self::Year => Some("year"),
+            Self::Exact => None,
+        }
+    }
+}
+
+/// Bars a summary chart keeps by default, and at most.
+pub const DEFAULT_TOP_BARS: usize = 20;
+pub const MAX_TOP_BARS: usize = 200;
+/// The bar of rows whose group column is empty (null).
+pub const EMPTY_GROUP: &str = "(empty)";
+/// The bar that adds up the groups past the largest ones.
+pub const OTHER_GROUP: &str = "Other";
+/// The hidden result column that counts each group's rows.
+pub const ROWS_COLUMN: &str = "#rows";
+
+/// A chart of every row of the tab, grouped by one column (ADR 0026).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SummaryConfig {
+    /// The column whose values become the bars or the line's points.
+    pub group_by: String,
+    /// How dates and timestamps are grouped.
+    pub dates: DateBucket,
+    /// One series each (at most [`MAX_SERIES`]); the column is unused for counts.
+    pub measures: Vec<(Measure, String)>,
+    /// Bars kept, largest first.
+    pub top: usize,
+    /// Add up the rest into one "Other" bar, when every measure adds up.
+    pub other: bool,
+}
+
+impl Default for SummaryConfig {
+    fn default() -> Self {
+        Self {
+            group_by: String::new(),
+            dates: DateBucket::Month,
+            measures: vec![(Measure::Count, String::new())],
+            top: DEFAULT_TOP_BARS,
+            other: true,
+        }
+    }
+}
+
+/// The query a summary chart runs, and the result columns it draws.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SummaryQuery {
+    pub sql: String,
+    pub x: String,
+    pub series: Vec<String>,
+}
+
+impl SummaryConfig {
+    /// Whether an "Other" bar can be made: every measure adds up.
+    pub fn can_add_up(&self) -> bool {
+        self.measures.iter().all(|(measure, _)| measure.adds_up())
+    }
+
+    /// A `GROUP BY` query over `dataset` for a `kind` chart, whose group
+    /// column has `group_type` in the file.
+    pub fn query(&self, kind: ChartKind, group_type: &DataType) -> Result<SummaryQuery> {
+        let group = self.group_by.trim();
+        if group.is_empty() {
+            bail!("choose a column to group by");
+        }
+        if self.measures.is_empty() {
+            bail!("add something to show for each group");
+        }
+        if self.measures.len() > MAX_SERIES {
+            bail!("a chart shows at most {MAX_SERIES} measures");
+        }
+        if !label_type(group_type) {
+            bail!("{group} can't be grouped by ({group_type} values); pick another column");
+        }
+        if kind == ChartKind::Line && !numeric_type(group_type) {
+            bail!("a line needs dates or numbers along it, and {group} holds text; draw bars");
+        }
+        let temporal = parquet_reader::types::is_temporal(group_type);
+        let x = match self.dates.unit() {
+            Some(unit) if temporal => format!("DATE_TRUNC('{unit}', {})", quoted(group)),
+            _ => quoted(group),
+        };
+        let mut items = vec![format!("{x} AS {}", quoted(group))];
+        let mut series = Vec::new();
+        for (measure, column) in &self.measures {
+            let column = column.trim();
+            let (expression, name) = if measure.needs_column() {
+                if column.is_empty() {
+                    bail!("choose a column for {}", measure.label());
+                }
+                (
+                    format!("{}({})", measure.sql(), quoted(column)),
+                    format!("{} of {column}", measure.label()),
+                )
+            } else {
+                ("COUNT(*)".to_owned(), "Rows".to_owned())
+            };
+            if series.contains(&name) {
+                bail!("{name} is shown twice");
+            }
+            items.push(format!("{expression} AS {}", quoted(&name)));
+            series.push(name);
+        }
+        items.push(format!("COUNT(*) AS {}", quoted(ROWS_COLUMN)));
+        // Dates and numbers run in order; text bars by their first measure,
+        // largest first.
+        let order = if numeric_type(group_type) {
+            "1"
+        } else {
+            "2 DESC, 1"
+        };
+        Ok(SummaryQuery {
+            sql: format!(
+                "SELECT {}\nFROM dataset\nGROUP BY {x}\nORDER BY {order}",
+                items.join(",\n       ")
+            ),
+            x: group.to_owned(),
+            series,
+        })
+    }
+}
+
+/// A name as a SQL identifier.
+fn quoted(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}
+
+/// How the chart being drawn summarizes, kept until it finishes.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Summarizing {
+    /// Bars kept; `None` for a line.
+    pub(crate) top: Option<usize>,
+    pub(crate) other: bool,
+    pub(crate) group: String,
+    /// Read through the grid's filter.
+    pub(crate) filtered: bool,
+    /// Rows the groups count, from the hidden rows column.
+    pub(crate) rows: u64,
+}
+
+impl Summarizing {
+    /// Adds a result batch's group sizes to `rows`.
+    pub(crate) fn count(&mut self, batch: &RecordBatch) {
+        let Ok(index) = batch.schema().index_of(ROWS_COLUMN) else {
+            return;
+        };
+        if let Some(counts) = batch.column(index).as_any().downcast_ref::<UInt64Array>() {
+            self.rows = counts.iter().flatten().fold(self.rows, u64::saturating_add);
+        }
+    }
+}
+
+/// Keeps the first `top` bars. With `other`, the rest add up to one last
+/// "Other" bar. Gives how many groups there were.
+pub fn keep_top_bars(model: &mut ChartModel, top: usize, other: bool) -> usize {
+    let ChartValues::Bars { labels, series } = &mut model.values else {
+        return model.output_len();
+    };
+    let groups = labels.len();
+    if groups <= top {
+        return groups;
+    }
+    labels.truncate(top);
+    if other {
+        labels.push(OTHER_GROUP.to_owned());
+    }
+    for (_, values) in series.iter_mut() {
+        let rest = values.split_off(top);
+        if other {
+            values.push(
+                rest.iter()
+                    .flatten()
+                    .copied()
+                    .reduce(|sum, value| sum + value),
+            );
+        }
+    }
+    groups
+}
+
 /// Chart window state: source, settings, the running query and its result.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ChartSource {
+    /// Every row of the tab (through its filter), summarized by a group.
+    Summary,
     Sql,
     CurrentResult,
 }
@@ -570,6 +850,7 @@ pub(crate) enum ChartSource {
 impl ChartSource {
     pub(crate) fn label(self) -> &'static str {
         match self {
+            Self::Summary => "Whole file",
             Self::Sql => "SQL query",
             Self::CurrentResult => "Current result",
         }
@@ -588,6 +869,13 @@ pub(crate) struct ChartState {
     pub(crate) source: ChartSource,
     pub(crate) sql_input: String,
     pub(crate) config: ChartConfig,
+    pub(crate) summary: SummaryConfig,
+    /// How the chart being drawn summarizes, to finish it: its bars kept,
+    /// "Other" or not, and the rows it summarizes.
+    pub(crate) summarizing: Option<Summarizing>,
+    /// The settings the drawn chart was made with, when they aren't
+    /// `config`'s: a summary chart's columns and title.
+    pub(crate) drawn: Option<ChartConfig>,
     pub(crate) generation: GenerationId,
     pub(crate) execution: Option<QueryExecution>,
     pub(crate) accumulator: Option<ChartAccumulator>,
@@ -603,9 +891,15 @@ impl Default for ChartState {
             pending_png: None,
             saving: None,
             visible: false,
-            source: ChartSource::Sql,
+            source: ChartSource::Summary,
             sql_input: "SELECT * FROM dataset".to_string(),
-            config: ChartConfig::default(),
+            config: ChartConfig {
+                kind: ChartKind::Bar,
+                ..ChartConfig::default()
+            },
+            summary: SummaryConfig::default(),
+            summarizing: None,
+            drawn: None,
             generation: GenerationId(0),
             execution: None,
             accumulator: None,
@@ -627,6 +921,7 @@ impl ChartState {
         }
         self.execution = None;
         self.accumulator = None;
+        self.summarizing = None;
     }
 
     pub(crate) fn reset(&mut self) {
@@ -934,5 +1229,122 @@ mod tests {
 
         config.y_columns = (0..=MAX_SERIES).map(|index| format!("y{index}")).collect();
         assert!(ChartAccumulator::new(config).is_err());
+    }
+
+    #[test]
+    fn summary_queries_group_bucket_and_order() {
+        let mut summary = SummaryConfig {
+            group_by: "region".to_owned(),
+            measures: vec![
+                (Measure::Count, String::new()),
+                (Measure::Average, "net \"price\"".to_owned()),
+            ],
+            ..SummaryConfig::default()
+        };
+        let query = summary.query(ChartKind::Bar, &DataType::Utf8).unwrap();
+        assert_eq!(
+            query.sql,
+            [
+                r#"SELECT "region" AS "region","#,
+                r#"       COUNT(*) AS "Rows","#,
+                r#"       AVG("net ""price""") AS "Average of net ""price""","#,
+                r##"       COUNT(*) AS "#rows""##,
+                "FROM dataset",
+                r#"GROUP BY "region""#,
+                "ORDER BY 2 DESC, 1",
+            ]
+            .join("\n")
+        );
+        assert_eq!(query.series, ["Rows", "Average of net \"price\""]);
+        assert!(!summary.can_add_up());
+        // Dates by month, in date order.
+        summary.group_by = "day".to_owned();
+        summary.measures = vec![(Measure::Sum, "amount".to_owned())];
+        let query = summary.query(ChartKind::Line, &DataType::Date32).unwrap();
+        assert!(
+            query
+                .sql
+                .starts_with("SELECT DATE_TRUNC('month', \"day\") AS \"day\",")
+        );
+        assert!(query.sql.ends_with(
+            "GROUP BY DATE_TRUNC('month', \"day\")
+ORDER BY 1"
+        ));
+        summary.dates = DateBucket::Exact;
+        assert!(
+            summary
+                .query(ChartKind::Line, &DataType::Date32)
+                .unwrap()
+                .sql
+                .ends_with(
+                    "GROUP BY \"day\"
+ORDER BY 1"
+                )
+        );
+        for (summary, kind, data_type, message) in [
+            (
+                SummaryConfig {
+                    measures: vec![(Measure::Sum, String::new())],
+                    group_by: "x".to_owned(),
+                    ..SummaryConfig::default()
+                },
+                ChartKind::Bar,
+                DataType::Utf8,
+                "choose a column for Sum",
+            ),
+            (
+                SummaryConfig {
+                    measures: vec![(Measure::Count, String::new()); 2],
+                    group_by: "x".to_owned(),
+                    ..SummaryConfig::default()
+                },
+                ChartKind::Bar,
+                DataType::Utf8,
+                "Rows is shown twice",
+            ),
+            (
+                SummaryConfig {
+                    group_by: "x".to_owned(),
+                    ..SummaryConfig::default()
+                },
+                ChartKind::Bar,
+                DataType::Binary,
+                "can't be grouped by",
+            ),
+        ] {
+            let error = summary.query(kind, &data_type).unwrap_err().to_string();
+            assert!(error.contains(message), "{error}");
+        }
+    }
+
+    #[test]
+    fn keeps_the_largest_bars_and_adds_up_the_rest() {
+        let model = |labels: &[&str], values: &[Option<f64>]| ChartModel {
+            kind: ChartKind::Bar,
+            values: ChartValues::Bars {
+                labels: labels.iter().map(|label| (*label).to_owned()).collect(),
+                series: vec![("Rows".to_owned(), values.to_vec())],
+            },
+            x_axis: AxisFormat::Number,
+            input_rows: labels.len(),
+            skipped_rows: 0,
+            input_capped: false,
+            reduced: false,
+        };
+        let mut kept = model(
+            &["a", "b", "c", "d"],
+            &[Some(4.0), Some(3.0), None, Some(1.0)],
+        );
+        assert_eq!(keep_top_bars(&mut kept, 2, true), 4);
+        assert_eq!(
+            kept.values,
+            model(&["a", "b", "Other"], &[Some(4.0), Some(3.0), Some(1.0)]).values
+        );
+        let mut dropped = model(&["a", "b", "c"], &[Some(4.0), Some(3.0), Some(2.0)]);
+        assert_eq!(keep_top_bars(&mut dropped, 1, false), 3);
+        assert_eq!(dropped.values, model(&["a"], &[Some(4.0)]).values);
+        let mut few = model(&["a"], &[Some(4.0)]);
+        assert_eq!(keep_top_bars(&mut few, 5, true), 1);
+        assert_eq!(few.values, model(&["a"], &[Some(4.0)]).values);
     }
 }

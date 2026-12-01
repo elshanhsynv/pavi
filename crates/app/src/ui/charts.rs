@@ -46,6 +46,7 @@ impl PaviApp {
                             ui,
                             self.chart.source,
                             &[
+                                (ChartSource::Summary, ChartSource::Summary.label(), true),
                                 (ChartSource::Sql, ChartSource::Sql.label(), true),
                                 (
                                     ChartSource::CurrentResult,
@@ -70,57 +71,69 @@ impl PaviApp {
                                 .hint_text("SELECT x, y FROM dataset WHERE …"),
                         );
                     }
-                    field(ui, "Type", |ui| {
-                        let kinds = ChartKind::ALL.map(|kind| (kind, kind.label(), true));
-                        if let Some(kind) = widgets::segmented(ui, self.chart.config.kind, &kinds) {
-                            self.chart.config.kind = kind;
-                        }
-                    });
-                    column_field(
-                        ui,
-                        if histogram { "Values" } else { "X column" },
-                        "chart_x",
-                        &mut self.chart.config.x_column,
-                        &names,
-                    );
-                    if !histogram {
-                        // One Y column per series, each with its colour.
-                        let count = self.chart.config.y_columns.len();
-                        let mut remove = None;
-                        for index in 0..count {
-                            let label = if count == 1 {
-                                "Y column".to_owned()
-                            } else {
-                                format!("Series {}", index + 1)
-                            };
-                            let salt = format!("chart_y_{index}");
-                            let removed = series_field(
-                                ui,
-                                &label,
-                                &salt,
-                                &mut self.chart.config.y_columns[index],
-                                &names,
-                                index,
-                                count > 1,
-                            );
-                            if removed {
-                                remove = Some(index);
+                    let summary = self.chart.source == ChartSource::Summary;
+                    if summary {
+                        self.summary_form(ui, &names);
+                    } else {
+                        field(ui, "Type", |ui| {
+                            let kinds = ChartKind::ALL.map(|kind| (kind, kind.label(), true));
+                            if let Some(kind) =
+                                widgets::segmented(ui, self.chart.config.kind, &kinds)
+                            {
+                                self.chart.config.kind = kind;
                             }
-                        }
-                        if let Some(index) = remove {
-                            self.chart.config.y_columns.remove(index);
-                        }
-                        if self.chart.config.y_columns.len() < MAX_SERIES {
-                            field(ui, "", |ui| {
-                                if widgets::tool_button(ui, Some(Icon::Plus), "Add series", false)
+                        });
+                        column_field(
+                            ui,
+                            if histogram { "Values" } else { "X column" },
+                            "chart_x",
+                            &mut self.chart.config.x_column,
+                            &names,
+                        );
+                        if !histogram {
+                            // One Y column per series, each with its colour.
+                            let count = self.chart.config.y_columns.len();
+                            let mut remove = None;
+                            for index in 0..count {
+                                let label = if count == 1 {
+                                    "Y column".to_owned()
+                                } else {
+                                    format!("Series {}", index + 1)
+                                };
+                                let salt = format!("chart_y_{index}");
+                                let removed = series_field(
+                                    ui,
+                                    &label,
+                                    &salt,
+                                    &mut self.chart.config.y_columns[index],
+                                    &names,
+                                    index,
+                                    count > 1,
+                                );
+                                if removed {
+                                    remove = Some(index);
+                                }
+                            }
+                            if let Some(index) = remove {
+                                self.chart.config.y_columns.remove(index);
+                            }
+                            if self.chart.config.y_columns.len() < MAX_SERIES {
+                                field(ui, "", |ui| {
+                                    if widgets::tool_button(
+                                        ui,
+                                        Some(Icon::Plus),
+                                        "Add series",
+                                        false,
+                                    )
                                     .on_hover_text(format!(
                                         "Draw another Y column (up to {MAX_SERIES})"
                                     ))
                                     .clicked()
-                                {
-                                    self.chart.config.y_columns.push(String::new());
-                                }
-                            });
+                                    {
+                                        self.chart.config.y_columns.push(String::new());
+                                    }
+                                });
+                            }
                         }
                     }
                     field(ui, "Title", |ui| {
@@ -130,22 +143,24 @@ impl PaviApp {
                                 .hint_text("Optional"),
                         );
                     });
-                    field(ui, "Limits", |ui| {
-                        ui.add(
-                            egui::DragValue::new(&mut self.chart.config.point_limit)
-                                .range(2..=MAX_INPUT_ROWS)
-                                .speed(10)
-                                .suffix(" points"),
-                        )
-                        .on_hover_text("Most points the chart draws; more are thinned out");
-                        if histogram {
+                    if !summary || self.chart.config.kind == ChartKind::Line {
+                        field(ui, "Limits", |ui| {
                             ui.add(
-                                egui::DragValue::new(&mut self.chart.config.bins)
-                                    .range(1..=100)
-                                    .suffix(" bins"),
-                            );
-                        }
-                    });
+                                egui::DragValue::new(&mut self.chart.config.point_limit)
+                                    .range(2..=MAX_INPUT_ROWS)
+                                    .speed(10)
+                                    .suffix(" points"),
+                            )
+                            .on_hover_text("Most points the chart draws; more are thinned out");
+                            if histogram && !summary {
+                                ui.add(
+                                    egui::DragValue::new(&mut self.chart.config.bins)
+                                        .range(1..=100)
+                                        .suffix(" bins"),
+                                );
+                            }
+                        });
+                    }
                 });
                 ui.add_space(Spacing::Xs.px());
                 ui.horizontal(|ui| {
@@ -194,7 +209,8 @@ impl PaviApp {
                 }
                 if let Some(model) = &self.chart.model {
                     chart_notice(ui, model);
-                    self.chart.drawn_at = Some(draw_chart(ui, model, &self.chart.config));
+                    let config = self.chart.drawn.as_ref().unwrap_or(&self.chart.config);
+                    self.chart.drawn_at = Some(draw_chart(ui, model, config));
                 } else {
                     ui.set_min_height(EMPTY_PLOT_HEIGHT);
                     widgets::placeholder(ui, |ui| {
@@ -227,6 +243,109 @@ impl PaviApp {
         }
     }
 
+    /// The form of a summary chart (ADR 0026): what to group by, how to group
+    /// dates, what to show for each group, and how many bars.
+    fn summary_form(&mut self, ui: &mut egui::Ui, names: &[String]) {
+        let group_type = self.dataset.as_ref().and_then(|dataset| {
+            let schema = dataset.source.schema();
+            let group = self.chart.summary.group_by.trim();
+            schema
+                .fields()
+                .iter()
+                .find(|field| field.name().eq_ignore_ascii_case(group))
+                .map(|field| field.data_type().clone())
+        });
+        caption(
+            ui,
+            if self.active_filter().is_some() {
+                "Summarizes every row that passes the grid's filter."
+            } else {
+                "Summarizes every row of the file."
+            },
+        );
+        field(ui, "Type", |ui| {
+            let kinds = [ChartKind::Bar, ChartKind::Line].map(|kind| (kind, kind.label(), true));
+            let current = if self.chart.config.kind == ChartKind::Line {
+                ChartKind::Line
+            } else {
+                ChartKind::Bar
+            };
+            if let Some(kind) = widgets::segmented(ui, current, &kinds) {
+                self.chart.config.kind = kind;
+            }
+        });
+        column_field(
+            ui,
+            "Group by",
+            "chart_group",
+            &mut self.chart.summary.group_by,
+            names,
+        );
+        if group_type
+            .as_ref()
+            .is_some_and(parquet_reader::types::is_temporal)
+        {
+            field(ui, "Dates by", |ui| {
+                let buckets = DateBucket::ALL.map(|bucket| (bucket, bucket.label(), true));
+                if let Some(bucket) = widgets::segmented(ui, self.chart.summary.dates, &buckets) {
+                    self.chart.summary.dates = bucket;
+                }
+            });
+        }
+        let count = self.chart.summary.measures.len();
+        let mut remove = None;
+        for index in 0..count {
+            let label = if index == 0 { "Show" } else { "And" };
+            if measure_field(
+                ui,
+                label,
+                index,
+                &mut self.chart.summary.measures[index],
+                names,
+                count > 1,
+            ) {
+                remove = Some(index);
+            }
+        }
+        if let Some(index) = remove {
+            self.chart.summary.measures.remove(index);
+        }
+        if self.chart.summary.measures.len() < MAX_SERIES {
+            field(ui, "", |ui| {
+                if widgets::tool_button(ui, Some(Icon::Plus), "Add measure", false)
+                    .on_hover_text(format!("Show another value per group (up to {MAX_SERIES})"))
+                    .clicked()
+                {
+                    self.chart
+                        .summary
+                        .measures
+                        .push((Measure::Sum, String::new()));
+                }
+            });
+        }
+        if self.chart.config.kind != ChartKind::Line {
+            field(ui, "Bars", |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut self.chart.summary.top)
+                        .range(1..=MAX_TOP_BARS)
+                        .prefix("largest ")
+                        .speed(1),
+                )
+                .on_hover_text("Groups shown; dates and numbers keep their first ones in order");
+                let can_add_up = self.chart.summary.can_add_up();
+                ui.add_enabled_ui(can_add_up, |ui| {
+                    widgets::switch(
+                        ui,
+                        &mut self.chart.summary.other,
+                        "Add up the rest as Other",
+                    )
+                })
+                .response
+                .on_disabled_hover_text("Only counts and sums add up");
+            });
+        }
+    }
+
     fn save_chart_svg(&mut self) {
         let Some(model) = &self.chart.model else {
             return;
@@ -238,7 +357,10 @@ impl PaviApp {
         else {
             return;
         };
-        let svg = chart_svg(model, &self.chart.config);
+        let svg = chart_svg(
+            model,
+            self.chart.drawn.as_ref().unwrap_or(&self.chart.config),
+        );
         self.chart.save_image(path, move || Ok(svg.into_bytes()));
     }
 
@@ -326,6 +448,63 @@ fn field(ui: &mut egui::Ui, label: &str, body: impl FnOnce(&mut egui::Ui)) {
     });
 }
 
+/// One measure of a summary chart: what to compute, and of which column,
+/// with its series colour. Gives whether it was removed.
+fn measure_field(
+    ui: &mut egui::Ui,
+    label: &str,
+    index: usize,
+    measure: &mut (Measure, String),
+    names: &[String],
+    removable: bool,
+) -> bool {
+    let mut removed = false;
+    ui.horizontal(|ui| {
+        field(ui, label, |ui| {
+            widgets::menu(
+                ui,
+                &format!("chart_measure_{index}"),
+                None,
+                measure.0.label(),
+                false,
+                160.0,
+                |ui| {
+                    for option in Measure::ALL {
+                        if widgets::menu_item(ui, option.label(), "").clicked() {
+                            measure.0 = option;
+                            widgets::close_menu(ui);
+                        }
+                    }
+                },
+            )
+            .on_hover_text("What to show for each group");
+            if measure.0.needs_column() {
+                caption(ui, "of");
+                column_picker(
+                    ui,
+                    &format!("chart_measure_column_{index}"),
+                    &mut measure.1,
+                    names,
+                );
+            }
+        });
+        let (swatch, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+        ui.painter().rect_filled(
+            swatch,
+            2.0,
+            theme::chart_series()[index % theme::chart_series().len()],
+        );
+        if removable
+            && widgets::tool_button(ui, Some(Icon::Close), "", false)
+                .on_hover_text("Remove this measure")
+                .clicked()
+        {
+            removed = true;
+        }
+    });
+    removed
+}
+
 /// A column name: typed, because a chart query can name columns the file does
 /// not have, or picked from the file's columns.
 fn column_field(
@@ -335,7 +514,12 @@ fn column_field(
     value: &mut String,
     names: &[String],
 ) {
-    field(ui, label, |ui| {
+    field(ui, label, |ui| column_picker(ui, id_salt, value, names));
+}
+
+/// A column name box and a menu of the file's columns to pick from.
+fn column_picker(ui: &mut egui::Ui, id_salt: &str, value: &mut String, names: &[String]) {
+    {
         ui.add(
             egui::TextEdit::singleline(value)
                 .desired_width(COLUMN_BOX_WIDTH)
@@ -363,7 +547,7 @@ fn column_field(
             }
         })
         .on_hover_text("Pick a column of the file");
-    });
+    }
 }
 
 fn caption(ui: &mut egui::Ui, text: &str) {

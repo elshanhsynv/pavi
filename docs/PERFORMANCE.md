@@ -26,6 +26,7 @@ Each budget is a named constant. Change it in one place and update this table.
 | Whole-file profile (app's Profile window and CLI `--profile`) | 256 columns; per column 1,000 distinct values / 64 KB, then the count reads "more than"; the CLI also holds one 4,096-row batch of the profiled columns | `parquet_reader::profile::MAX_FILE_PROFILE_COLUMNS`, `FILE_PROFILE_DISTINCT_VALUES`, `FILE_PROFILE_DISTINCT_BYTES` |
 | Chart input | 16,384 rows | `chart::MAX_INPUT_ROWS` |
 | Chart series | 6 Y columns | `chart::MAX_SERIES` |
+| Summary chart (ADR 0026) | one GROUP BY over every row, under the group budget (10,000 groups / 8 MB); 1–200 bars kept (default 20), the rest as Other | `GroupBudget`, `chart::MAX_TOP_BARS` |
 | Clipboard copy | 16 MB of text; values are formatted only up to the space left | `MAX_CLIPBOARD_BYTES` |
 | Find, one step on the UI thread | 500,000 cells (only rows already loaded) | `find::MAX_FIND_CELLS` |
 | Find through the whole file (ADR 0022) | on a worker, one at a time per tab; the visible columns, 16,384 rows at a time, cancellable between windows | `parquet_reader::FIND_WINDOW_ROWS` |
