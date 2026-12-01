@@ -7,6 +7,10 @@ matches the tag as the GitHub Release notes, so write entries for users.
 
 ## [Unreleased]
 
+### Added
+- Charts summarize the whole file: pick a column to group by and what to show for each group (count rows, or the sum, average, minimum or maximum of a column), and dates by day, week, month, quarter or year. Every row is counted, not a sample; the largest groups are drawn, with the rest added up as "Other", and the grid's filter applies. This is the new default chart source; "SQL query" and "Current result" still chart rows as before.
+- Bar charts label dates as dates (`2024-03-01`) instead of day numbers, and can group by any text column.
+
 ## [0.9.0] - 2026-12-01
 
 ### Added

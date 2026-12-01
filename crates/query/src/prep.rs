@@ -45,6 +45,8 @@ pub(crate) enum Prep {
     /// Some columns of an open table.
     Table {
         source: Arc<ParquetSource>,
+        /// Read through this filter ([`crate::Tables::filtered`]).
+        filter: Option<FilterExpr>,
         columns: Vec<usize>,
     },
     /// Some columns of a subquery's rows, written to a temporary table.
@@ -237,9 +239,13 @@ fn run(prep: &Prep, context: &PrepContext) -> Result<Relation> {
         return Err(Cancelled.into());
     }
     match prep {
-        Prep::Table { source, columns } => Ok(Relation {
+        Prep::Table {
+            source,
+            filter,
+            columns,
+        } => Ok(Relation {
             source: Arc::clone(source),
-            filter: None,
+            filter: filter.clone(),
             columns: columns.clone(),
         }),
         Prep::Query { plan, columns } => Ok(Relation {

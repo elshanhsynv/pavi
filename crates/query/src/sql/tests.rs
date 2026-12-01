@@ -1430,3 +1430,27 @@ fn explains_what_joins_and_subqueries_cannot_do() {
                 (SELECT id FROM orders))))";
     assert!(error(deep).contains("nest at most"));
 }
+
+#[test]
+fn reads_a_table_through_its_filter() {
+    let (_directory, tables) = tables();
+    let tables = tables.filtered("orders", FilterExpr::parse("amount >= 15").unwrap());
+    let rows = |sql: &str| run(sql, &tables).unwrap().1;
+    // A direct query, and one with a WHERE of its own on top.
+    assert_eq!(rows("SELECT COUNT(*) FROM orders"), ["3"]);
+    assert_eq!(
+        rows("SELECT id FROM orders WHERE id < 5 ORDER BY id"),
+        ["3", "4"]
+    );
+    // A prepared query: a calculation grouped, and a join.
+    assert_eq!(
+        rows("SELECT amount > 18 AS big, COUNT(*) FROM orders GROUP BY amount > 18 ORDER BY 1"),
+        ["false,1", "true,2"]
+    );
+    assert_eq!(
+        rows("SELECT c.name FROM orders o JOIN customers c ON o.customer = c.id ORDER BY 1"),
+        ["Ann", "Cy"]
+    );
+    // Other tables are read whole.
+    assert_eq!(rows("SELECT COUNT(*) FROM customers"), ["3"]);
+}

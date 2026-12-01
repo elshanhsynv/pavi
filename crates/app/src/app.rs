@@ -24,7 +24,8 @@ use pavi_runtime::{GenerationId, OpenOutcome, OpenTask, Runtime, RuntimeConfig};
 
 use crate::chart::{
     AxisFormat, ChartAccumulator, ChartConfig, ChartKind, ChartModel, ChartSource, ChartState,
-    ChartValues, MAX_INPUT_ROWS, MAX_SERIES,
+    ChartValues, DateBucket, EMPTY_GROUP, MAX_INPUT_ROWS, MAX_SERIES, MAX_TOP_BARS, Measure,
+    Summarizing, SummaryConfig, keep_top_bars,
 };
 use crate::compare::CompareState;
 use crate::export::{ExportFormat, ExportInput, ExportState, ExportTask};
@@ -996,6 +997,7 @@ impl PaviApp {
                             .unwrap_or_default(),
                     ];
                 }
+                self.preset_summary_chart();
                 let files = self
                     .dataset
                     .as_ref()
@@ -2059,6 +2061,14 @@ impl PaviApp {
     }
 
     fn run_chart(&mut self) {
+        if self.chart.source == ChartSource::Summary {
+            self.chart.cancel();
+            self.chart.model = None;
+            self.chart.error = None;
+            self.run_summary_chart();
+            return;
+        }
+        self.chart.drawn = None;
         let accumulator = match ChartAccumulator::new(self.chart.config.clone()) {
             Ok(accumulator) => accumulator,
             Err(error) => {
@@ -2124,6 +2134,130 @@ impl PaviApp {
         }
     }
 
+    /// Suggests what a summary chart of a newly opened file groups by: its
+    /// first text column, else its first date, else its first column; and
+    /// counts rows. A choice that names one of its columns is kept.
+    fn preset_summary_chart(&mut self) {
+        let Some(dataset) = &self.dataset else {
+            return;
+        };
+        let schema = dataset.source.schema();
+        let fields = schema.fields();
+        if fields
+            .iter()
+            .any(|field| field.name() == self.chart.summary.group_by.trim())
+        {
+            return;
+        }
+        let pick = |test: fn(&arrow_schema::DataType) -> bool| {
+            fields
+                .iter()
+                .find(|field| test(field.data_type()))
+                .map(|field| field.name().clone())
+        };
+        self.chart.summary = SummaryConfig {
+            group_by: pick(parquet_reader::types::is_string)
+                .or_else(|| pick(parquet_reader::types::is_temporal))
+                .or_else(|| fields.first().map(|field| field.name().clone()))
+                .unwrap_or_default(),
+            ..SummaryConfig::default()
+        };
+    }
+
+    /// Starts a summary chart (ADR 0026): a `GROUP BY` over every row of the
+    /// tab, through the grid's filter, whose groups become bars or points.
+    fn run_summary_chart(&mut self) {
+        let Some(dataset) = &self.dataset else {
+            self.chart.error = Some("Open a dataset before running a chart".to_string());
+            return;
+        };
+        let group = self.chart.summary.group_by.trim().to_owned();
+        let schema = dataset.source.schema();
+        let group_type = schema
+            .fields()
+            .iter()
+            .find(|field| field.name() == &group)
+            .or_else(|| {
+                schema
+                    .fields()
+                    .iter()
+                    .find(|field| field.name().eq_ignore_ascii_case(&group))
+            })
+            .map(|field| field.data_type().clone());
+        let Some(group_type) = group_type else {
+            self.chart.error = Some(if group.is_empty() {
+                "Chart setup: choose a column to group by".to_owned()
+            } else {
+                format!("Chart setup: this file has no column {group}")
+            });
+            return;
+        };
+        let kind = if self.chart.config.kind == ChartKind::Line {
+            ChartKind::Line
+        } else {
+            ChartKind::Bar
+        };
+        self.chart.config.kind = kind;
+        let summary = self.chart.summary.clone();
+        let started = (|| -> anyhow::Result<(ChartConfig, ChartAccumulator, LogicalPlan)> {
+            let query = summary.query(kind, &group_type)?;
+            let config = ChartConfig {
+                kind,
+                x_column: query.x.clone(),
+                y_columns: query.series.clone(),
+                // Every group comes as one bar; a line is thinned as usual.
+                point_limit: if kind == ChartKind::Bar {
+                    MAX_INPUT_ROWS
+                } else {
+                    self.chart.config.point_limit
+                },
+                bins: self.chart.config.bins,
+                title: if self.chart.config.title.trim().is_empty() {
+                    format!("{} by {}", query.series.join(", "), query.x)
+                } else {
+                    self.chart.config.title.clone()
+                },
+            };
+            let accumulator = ChartAccumulator::new(config.clone())?.with_empty_label(EMPTY_GROUP);
+            let (mut tables, _) = self
+                .sql_tables()
+                .ok_or_else(|| anyhow::anyhow!("open a dataset first"))?;
+            if let Some(filter) = self.active_filter() {
+                tables = tables.filtered("dataset", filter.clone());
+            }
+            let plan = SqlAst::parse(&query.sql)?.to_logical_plan_with(&tables)?;
+            Ok((config, accumulator, plan))
+        })();
+        let (config, accumulator, plan) = match started {
+            Ok(started) => started,
+            Err(error) => {
+                self.chart.error = Some(format!("Chart setup: {error:#}"));
+                return;
+            }
+        };
+        let Some(runtime) = &self.runtime else {
+            self.chart.error = Some("Background runtime is unavailable".to_string());
+            return;
+        };
+        let generation = self.chart.next_generation();
+        match QueryEngine::new(runtime).execute(&plan, generation) {
+            Ok(execution) => {
+                self.chart.accumulator = Some(accumulator);
+                self.chart.execution = Some(execution);
+                self.chart.drawn = Some(config);
+                self.chart.summarizing = Some(Summarizing {
+                    top: (kind == ChartKind::Bar).then_some(summary.top),
+                    other: summary.other && summary.can_add_up(),
+                    group: group.clone(),
+                    filtered: self.active_filter().is_some(),
+                    rows: 0,
+                });
+                self.chart.status = format!("Summarizing every row by {group}…");
+            }
+            Err(error) => self.chart.error = Some(format!("Start chart query: {error:#}")),
+        }
+    }
+
     fn cancel_chart(&mut self) {
         if self.chart.loading() {
             self.chart.cancel();
@@ -2136,8 +2270,18 @@ impl PaviApp {
         let Some(accumulator) = self.chart.accumulator.take() else {
             return;
         };
-        let model = accumulator.finish();
-        self.chart.status = chart_status(&model, source);
+        let mut model = accumulator.finish();
+        self.chart.status = match self.chart.summarizing.take() {
+            Some(summarizing) => {
+                let groups = match summarizing.top {
+                    Some(top) => keep_top_bars(&mut model, top, summarizing.other),
+                    None => model.output_len(),
+                };
+                model.reduced = false;
+                summary_status(&model, &summarizing, groups)
+            }
+            None => chart_status(&model, source),
+        };
         self.chart.model = Some(model);
     }
 
@@ -2160,6 +2304,9 @@ impl PaviApp {
                             Some("Chart query lost its bounded accumulator".to_string());
                         return;
                     };
+                    if let Some(summarizing) = &mut self.chart.summarizing {
+                        summarizing.count(&batch.batch);
+                    }
                     let accepted = match accumulator.push_batch(&batch.batch) {
                         Ok(accepted) => accepted,
                         Err(error) => {
@@ -2184,7 +2331,20 @@ impl PaviApp {
                 Err(error) => {
                     self.chart.execution = None;
                     self.chart.accumulator = None;
-                    self.chart.error = Some(format!("Chart query: {error:#}"));
+                    let summarizing = self.chart.summarizing.take();
+                    let error = format!("{error:#}");
+                    self.chart.error = Some(match summarizing {
+                        // The group budget, in the chart's words.
+                        Some(summarizing) if error.contains("in-memory group budget") => format!(
+                            "{} has too many different values to chart ({}); group by a column                              with fewer values, or group dates by month or year",
+                            summarizing.group,
+                            error
+                                .rsplit("budget of ")
+                                .next()
+                                .unwrap_or("too many groups")
+                        ),
+                        _ => format!("Chart query: {error}"),
+                    });
                 }
             }
         }
@@ -2854,6 +3014,42 @@ fn clipboard_field(array: &dyn arrow_array::Array, row: usize, room: usize) -> O
         text
     };
     (text.len() <= room).then_some(text)
+}
+
+/// What a finished summary chart shows: its groups (and how many there were)
+/// and the rows they summarize.
+fn summary_status(model: &ChartModel, summarizing: &Summarizing, groups: usize) -> String {
+    let shown = match &model.values {
+        ChartValues::Bars { labels, .. } => labels.len(),
+        _ => model.output_len(),
+    };
+    let groups_text = if summarizing.top.is_some_and(|top| groups > top) {
+        format!(
+            "the largest {} of {} groups{}",
+            summarizing.top.unwrap_or(groups),
+            ui::theme::number(u64::try_from(groups).unwrap_or(u64::MAX)),
+            if summarizing.other {
+                ", the rest as Other"
+            } else {
+                ""
+            }
+        )
+    } else {
+        format!(
+            "{} groups",
+            ui::theme::number(u64::try_from(shown).unwrap_or(u64::MAX))
+        )
+    };
+    format!(
+        "{} chart: {groups_text}, from {} rows{}",
+        model.kind.label(),
+        ui::theme::number(summarizing.rows),
+        if summarizing.filtered {
+            " that pass the filter"
+        } else {
+            ""
+        }
+    )
 }
 
 fn chart_status(model: &ChartModel, source: &str) -> String {
