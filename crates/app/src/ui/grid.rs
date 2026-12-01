@@ -29,6 +29,8 @@ struct Header {
     numeric: bool,
     /// Its values can be filtered by (`types::is_comparable`).
     filterable: bool,
+    /// Numbers that add up (`types::is_summable`), for the analyses.
+    summable: bool,
 }
 
 impl Header {
@@ -40,6 +42,7 @@ impl Header {
             color: data_type.map_or(theme::muted(), type_color),
             numeric: data_type.is_some_and(arrow_schema::DataType::is_numeric),
             filterable: data_type.is_some_and(parquet_reader::types::is_comparable),
+            summable: data_type.is_some_and(parquet_reader::types::is_summable),
         }
     }
 }
@@ -1142,6 +1145,30 @@ impl PaviApp {
                         .clicked()
                 {
                     chosen = Some(HeaderAction::Summarize(header.name.clone()));
+                }
+                if header.summable {
+                    let ordered = !self.analysis_order().is_empty();
+                    ui.separator();
+                    widgets::menu_caption(ui, "Analyze, as a SQL query");
+                    for analysis in crate::analysis::Analysis::ALL {
+                        let enabled = ordered || !analysis.needs_order();
+                        let item = ui
+                            .add_enabled_ui(enabled, |ui| {
+                                widgets::menu_item(ui, analysis.label(), "")
+                            })
+                            .inner;
+                        let item = if enabled {
+                            item
+                        } else {
+                            item.on_disabled_hover_text(
+                                "Rows need an order: sort the grid by a column first",
+                            )
+                        };
+                        if item.clicked() {
+                            chosen = Some(HeaderAction::Analyze(source, analysis));
+                        }
+                    }
+                    ui.separator();
                 }
                 if widgets::menu_item(ui, "Profile column", "").clicked() {
                     chosen = Some(HeaderAction::Profile(source));

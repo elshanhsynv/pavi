@@ -13,6 +13,7 @@ Each budget is a named constant. Change it in one place and update this table.
 | UI loaded pages | 8 pages | `pavi::pages::MAX_LOADED_PAGES` |
 | Page size | 4,096 rows | `parquet_reader::page::PAGE_ROWS` |
 | Filter/SQL/sort result window | 8 batches (~32k rows); a jump keeps 2,048 rows above its target | `pavi::results::MAX_FILTERED_BATCHES`, `JUMP_CONTEXT_ROWS` |
+| Selection totals (ADR 0029) | from loaded rows only; none past 100,000 cells; kept until the selection or the grid's contents change | `analysis::MAX_TOTAL_CELLS` |
 | Summarize (ADR 0028) | rows by ≤ 3 columns, ≤ 6 values; a pivot spreads the 20 values with the most rows (one calculation each, under the 32-calculation limit) plus Other and Total, after one GROUP BY listing them (`LIMIT 21`); both under the group budget | `summarize::MAX_ROW_GROUPS`, `MAX_MEASURES`, `MAX_PIVOT_COLUMNS` |
 | Column filter dialog (ADR 0027) | the values listed: one GROUP BY under the group budget (10,000 values / 8 MB), cancelled when the dialog closes; a filter names at most 56 values | `GroupBudget`, `column_filter::MAX_LISTED_VALUES`, `MAX_CHOSEN_VALUES` |
 | Filter match count (ADR 0012, 0016) | One `u64` per row group of the file (the footer's list), no other buffer; row groups the statistics settle are not read. Counted in chunks on all workers but two at once, each task holding one reader and one batch of the filter's columns | `ParquetSource::count_matches_in_row_groups`, `results::COUNT_FREE_WORKERS`, `MIN/MAX_COUNT_CHUNK_ROWS` |

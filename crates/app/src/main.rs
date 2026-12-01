@@ -2,6 +2,7 @@
 // Debug builds keep the console for diagnostics.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod analysis;
 mod app;
 mod cast;
 mod chart;

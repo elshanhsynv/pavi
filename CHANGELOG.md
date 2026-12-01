@@ -8,6 +8,8 @@ matches the tag as the GitHub Release notes, so write entries for users.
 ## [Unreleased]
 
 ### Added
+- Select several cells to see their sum, average and count in the status bar; hover for the minimum and maximum.
+- A number column's menu adds its share of the total, a running total, the change from the previous row, or its rank, as a SQL query that follows the grid's filter and sort.
 - Summarize without SQL: the table button in the top bar (or "Summarize by this column" in a column's menu) groups rows by up to three columns, dates by day to year, and shows counts, sums, averages, minimums or maximums for each group. "Spread a column's values across" makes a pivot: its 20 most common values become columns, with Other and a Total. The summary runs as a SQL query you can change or save, and follows the grid's filter.
 - Charts summarize the whole file: pick a column to group by and what to show for each group (count rows, or the sum, average, minimum or maximum of a column), and dates by day, week, month, quarter or year. Every row is counted, not a sample; the largest groups are drawn, with the rest added up as "Other", and the grid's filter applies. This is the new default chart source; "SQL query" and "Current result" still chart rows as before.
 - Bar charts label dates as dates (`2024-03-01`) instead of day numbers, and can group by any text column.

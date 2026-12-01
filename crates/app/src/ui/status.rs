@@ -16,6 +16,9 @@ pub struct SelectionSummary {
     pub column: String,
     pub rows: u64,
     pub columns: usize,
+    /// Totals of the selected numbers (ADR 0029): the bar's text and the
+    /// tooltip's.
+    pub totals: Option<(String, String)>,
 }
 
 /// Characters of the selected column's name shown in the status bar.
@@ -163,6 +166,11 @@ pub fn show(ctx: &egui::Context, status: StatusBar<'_>) -> bool {
                         widgets::divider(ui);
                         ui.label(small(describe_selection(&selection)).color(theme::text()))
                             .on_hover_text(&selection.column);
+                        if let Some((short, long)) = &selection.totals {
+                            widgets::divider(ui);
+                            ui.label(small(short.clone()).color(theme::text()))
+                                .on_hover_text(long);
+                        }
                     }
                 });
             });
@@ -204,6 +212,7 @@ mod tests {
             column: "ARR_TIME".to_owned(),
             rows: 1,
             columns: 1,
+            totals: None,
         };
         assert_eq!(describe_selection(&selection), "Row 1,204 · ARR_TIME");
         selection.rows = 3;

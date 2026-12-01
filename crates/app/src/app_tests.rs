@@ -4291,3 +4291,88 @@ fn summarize_follows_the_grid_filter_when_sql_can_say_it() {
         Some("this file has no column nowhere")
     );
 }
+
+#[test]
+fn status_bar_adds_up_the_selected_numbers() {
+    let (_directory, source, path) = source(80);
+    let mut app = make_app(source, path);
+    app.filter_input = "id < 10".to_owned();
+    app.apply_filter();
+    poll_until_idle(&mut app);
+    // One cell: no totals.
+    app.grid.selection = Some((0, 0));
+    app.grid.selection_range = Some(crate::state::SelectionRange {
+        anchor: (0, 0),
+        focus: (0, 0),
+    });
+    assert_eq!(app.selection_totals(), None);
+    // Ids 0 to 3 and their names: four numbers, four other cells.
+    app.grid.selection_range = Some(crate::state::SelectionRange {
+        anchor: (3, 1),
+        focus: (0, 0),
+    });
+    let totals = app.selection_totals().unwrap();
+    assert_eq!(
+        totals.short_text().unwrap(),
+        "Sum 6 · Average 1.5 · 4 numbers"
+    );
+    assert_eq!(totals.other_cells, 4);
+    assert_eq!(totals.max, Some(3.0));
+    // Rows past the loaded ones: no totals rather than wrong ones.
+    app.grid.selection_range = Some(crate::state::SelectionRange {
+        anchor: (0, 0),
+        focus: (50, 0),
+    });
+    assert_eq!(app.selection_totals(), None);
+}
+
+#[test]
+fn column_analyses_run_as_window_queries() {
+    let (_directory, source, path) = sales();
+    let mut app = make_app(source, path);
+    let run = |app: &mut PaviApp, analysis| {
+        app.workspace = Workspace::Grid;
+        app.header_action = Some(HeaderAction::Analyze(2, analysis));
+        app.apply_header_action(&egui::Context::default());
+        assert_eq!(app.workspace, Workspace::Sql);
+        poll_until_idle(app);
+        assert_eq!(app.sql_error, None, "{}", app.sql_input);
+        grid_rows(app)
+    };
+    // Rows run by the date column when the grid isn't sorted.
+    let rows = run(&mut app, crate::analysis::Analysis::RunningTotal);
+    assert_eq!(rows.len(), 100);
+    assert_eq!(rows[0], "2024-01-01,r00,0,0");
+    assert_eq!(rows[99], "2024-04-09,null,99,4950");
+    let rows = run(&mut app, crate::analysis::Analysis::Change);
+    assert_eq!(rows[1], "2024-01-02,r01,1,1");
+    let rows = run(&mut app, crate::analysis::Analysis::Rank);
+    assert_eq!(rows[0], "2024-04-09,null,99,1");
+
+    // Through the grid's filter: the shares add up to 100.
+    app.workspace = Workspace::Grid;
+    app.filter_input = "amount >= 50".to_owned();
+    app.apply_filter();
+    poll_until_idle(&mut app);
+    let rows = run(&mut app, crate::analysis::Analysis::ShareOfTotal);
+    assert_eq!(rows.len(), 50);
+    let total = rows
+        .iter()
+        .map(|row| row.rsplit(',').next().unwrap().parse::<f64>().unwrap())
+        .sum::<f64>();
+    assert!((total - 100.0).abs() < 0.1, "{total}");
+}
+
+#[test]
+fn ordered_analyses_ask_for_an_order() {
+    let (_directory, source, path) = source(8);
+    let mut app = make_app(source, path);
+    assert!(app.analysis_order().is_empty());
+    app.run_analysis(0, crate::analysis::Analysis::Change);
+    assert_eq!(app.workspace, Workspace::Grid);
+    assert!(app.status.contains("sort the grid by a column first"), "{}", app.status);
+    // Sorted, the grid's order is used.
+    app.apply_sort(vec![SortSpec::new(0, SortDirection::Descending, NullOrder::Last)]);
+    poll_until_idle(&mut app);
+    assert_eq!(app.analysis_order(), [("id".to_owned(), SortDirection::Descending)]);
+}

@@ -166,6 +166,12 @@ pub(crate) struct PaviApp {
     column_filter: Option<crate::column_filter::ColumnFilter>,
     /// The Summarize dialog (ADR 0028).
     summarize: crate::summarize::SummarizeState,
+    /// The totals of the last selection added up, while it stays the same.
+    selection_totals: Option<(
+        crate::state::SelectionRange,
+        GenerationId,
+        crate::analysis::SelectionTotals,
+    )>,
     /// The pointer is over the filter box's column suggestions, so they stay
     /// while a click on one takes focus from the box.
     filter_suggestions_hovered: bool,
@@ -243,6 +249,8 @@ enum HeaderAction {
     Filter(usize),
     /// Open the Summarize dialog grouping rows by this column.
     Summarize(String),
+    /// Add an analysis of a source column, as a SQL query (ADR 0029).
+    Analyze(usize, crate::analysis::Analysis),
 }
 
 /// Completions for the word being typed in the SQL editor.
@@ -422,6 +430,7 @@ impl PaviApp {
             profile: ProfileState::default(),
             column_filter: None,
             summarize: crate::summarize::SummarizeState::default(),
+            selection_totals: None,
             filter_suggestions_hovered: false,
             session_store,
             session,
@@ -1136,6 +1145,7 @@ impl PaviApp {
             Some(HeaderAction::CountValues(source)) => self.count_values(source),
             Some(HeaderAction::Filter(source)) => self.open_column_filter(source),
             Some(HeaderAction::Summarize(column)) => self.open_summarize(Some(column)),
+            Some(HeaderAction::Analyze(source, analysis)) => self.run_analysis(source, analysis),
             Some(HeaderAction::Pin(count)) => {
                 self.column_layout.set_pinned(count);
                 self.save_column_layout();
@@ -2612,6 +2622,89 @@ impl PaviApp {
         (0..self.column_layout.visible().len()).collect()
     }
 
+    /// The totals of the numbers in a selection of several cells, when every
+    /// selected row is loaded and the selection holds at most
+    /// [`crate::analysis::MAX_TOTAL_CELLS`] cells. Kept until the selection
+    /// or the grid's contents change.
+    pub(crate) fn selection_totals(&mut self) -> Option<crate::analysis::SelectionTotals> {
+        let range = self.grid.selection_range?;
+        let (rows, columns) = range.size();
+        let cells = rows.saturating_mul(u64::try_from(columns).ok()?);
+        if !(2..=crate::analysis::MAX_TOTAL_CELLS).contains(&cells) {
+            return None;
+        }
+        if let Some((kept, generation, totals)) = &self.selection_totals
+            && *kept == range
+            && *generation == self.grid.generation
+        {
+            return Some(*totals);
+        }
+        let visible_columns = self.visible_batch_columns();
+        let first_column = range.anchor.1.min(range.focus.1);
+        let last_column = range.anchor.1.max(range.focus.1);
+        let mut totals = crate::analysis::SelectionTotals::default();
+        for row in range.anchor.0.min(range.focus.0)..=range.anchor.0.max(range.focus.0) {
+            // A row not loaded yet: no totals until it is.
+            let (batch, batch_row) = self.batch_row_at(row)?;
+            for display_column in first_column..=last_column {
+                let column = visible_columns.get(display_column)?;
+                totals.add(batch.columns().get(*column)?, batch_row);
+            }
+        }
+        self.selection_totals = Some((range, self.grid.generation, totals));
+        Some(totals)
+    }
+
+    /// The order rows run in for a running total or a change: the grid's sort,
+    /// else the file's first date or timestamp column.
+    pub(in crate::app) fn analysis_order(&self) -> Vec<(String, SortDirection)> {
+        let Some(dataset) = &self.dataset else {
+            return Vec::new();
+        };
+        let keys = self
+            .sort_keys()
+            .iter()
+            .filter_map(|key| {
+                dataset
+                    .column_names
+                    .get(key.column)
+                    .map(|name| (name.clone(), key.direction))
+            })
+            .collect::<Vec<_>>();
+        if !keys.is_empty() {
+            return keys;
+        }
+        let schema = dataset.source.schema();
+        schema
+            .fields()
+            .iter()
+            .find(|field| parquet_reader::types::is_temporal(field.data_type()))
+            .map(|field| vec![(field.name().clone(), SortDirection::Ascending)])
+            .unwrap_or_default()
+    }
+
+    /// Writes an analysis of a source column as SQL into the editor and runs
+    /// it, through the grid's filter.
+    pub(crate) fn run_analysis(&mut self, source: usize, analysis: crate::analysis::Analysis) {
+        let Some(dataset) = &self.dataset else {
+            return;
+        };
+        let Some(column) = dataset.column_names.get(source).cloned() else {
+            return;
+        };
+        let columns = dataset.column_names.clone();
+        let filter = self.active_filter().and_then(crate::summarize::filter_sql);
+        match analysis.sql(&column, &columns, &self.analysis_order(), filter.as_deref()) {
+            Ok(sql) => {
+                self.sql_input = sql;
+                self.sql_completion = None;
+                self.workspace = Workspace::Sql;
+                self.run_sql();
+            }
+            Err(error) => self.status = format!("{error:#}"),
+        }
+    }
+
     fn copy_selection(&mut self, ctx: &egui::Context, row: bool) {
         self.copy_selection_as(ctx, row, CopyFormat::Tsv);
     }
@@ -3128,6 +3221,9 @@ impl eframe::App for PaviApp {
         self.show_compare_window(ctx);
         self.show_import_window(ctx);
         ui::shortcuts::window(ctx, &mut self.show_shortcuts);
+        let totals = self
+            .selection_totals()
+            .and_then(|totals| Some((totals.short_text()?, totals.long_text()?)));
         let compression = self
             .dataset
             .as_ref()
@@ -3154,6 +3250,7 @@ impl eframe::App for PaviApp {
                                 .unwrap_or_else(|| format!("column {}", column + 1)),
                             rows,
                             columns,
+                            totals: totals.clone(),
                         }
                     }),
                     dataset: self.dataset.as_ref().zip(compression).map(
