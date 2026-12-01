@@ -124,7 +124,8 @@ pub const DARK: Palette = Palette {
         Color32::from_rgb(217, 127, 38),
         Color32::from_rgb(67, 125, 118),
         Color32::from_rgb(70, 216, 101),
-        Color32::from_rgb(239, 192, 186),
+        // GNOME's yellow 3: red would join the orange under colour blindness.
+        Color32::from_rgb(246, 211, 45),
         Color32::from_rgb(165, 89, 166),
     ],
     chart_grid: Color32::from_rgb(54, 54, 59),
@@ -949,28 +950,29 @@ mod tests {
         }
     }
 
-    /// Colour difference (CIE76 ΔE) between `a` and `b` as seen with normal
-    /// vision and with full protanopia, deuteranopia and tritanopia
-    /// (Machado, Oliveira and Fernandes 2009): the smallest of the four.
-    fn worst_case_difference(a: Color32, b: Color32) -> f32 {
-        const SIGHTS: [[[f32; 3]; 3]; 4] = [
-            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
-            [
-                [0.152_286, 1.052_583, -0.204_868],
-                [0.114_503, 0.786_281, 0.099_216],
-                [-0.003_882, -0.048_116, 1.051_998],
-            ],
-            [
-                [0.367_322, 0.860_646, -0.227_968],
-                [0.280_085, 0.672_501, 0.047_413],
-                [-0.011_820, 0.042_940, 0.968_881],
-            ],
-            [
-                [1.255_528, -0.076_749, -0.178_779],
-                [-0.078_411, 0.930_809, 0.147_602],
-                [0.004_733, 0.691_367, 0.303_900],
-            ],
-        ];
+    /// How colour is seen with normal vision, then with full protanopia,
+    /// deuteranopia and tritanopia (Machado, Oliveira and Fernandes 2009).
+    const SIGHTS: [[[f32; 3]; 3]; 4] = [
+        [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        [
+            [0.152_286, 1.052_583, -0.204_868],
+            [0.114_503, 0.786_281, 0.099_216],
+            [-0.003_882, -0.048_116, 1.051_998],
+        ],
+        [
+            [0.367_322, 0.860_646, -0.227_968],
+            [0.280_085, 0.672_501, 0.047_413],
+            [-0.011_820, 0.042_940, 0.968_881],
+        ],
+        [
+            [1.255_528, -0.076_749, -0.178_779],
+            [-0.078_411, 0.930_809, 0.147_602],
+            [0.004_733, 0.691_367, 0.303_900],
+        ],
+    ];
+
+    /// `color` in CIELAB as seen through `sight`.
+    fn seen(color: Color32, sight: &[[f32; 3]; 3]) -> [f32; 3] {
         let linear = |color: Color32| {
             [color.r(), color.g(), color.b()].map(|value| {
                 let value = f32::from(value) / 255.0;
@@ -995,10 +997,13 @@ mod tests {
             let z = f((0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.088_83);
             [116.0 * y - 16.0, 500.0 * (x - y), 200.0 * (y - z)]
         };
-        let seen = |color: Color32, sight: &[[f32; 3]; 3]| {
-            let rgb = linear(color);
-            lab(sight.map(|row| row[0] * rgb[0] + row[1] * rgb[1] + row[2] * rgb[2]))
-        };
+        let rgb = linear(color);
+        lab(sight.map(|row| row[0] * rgb[0] + row[1] * rgb[1] + row[2] * rgb[2]))
+    }
+
+    /// Colour difference (CIE76 ΔE) between `a` and `b` with each kind of
+    /// sight in [`SIGHTS`]: the smallest.
+    fn worst_case_difference(a: Color32, b: Color32) -> f32 {
         SIGHTS
             .iter()
             .map(|sight| {
@@ -1034,6 +1039,14 @@ mod tests {
                     contrast(*color, palette.background) >= 3.5,
                     "series {index} on the plot: {:.2}",
                     contrast(*color, palette.background)
+                );
+                // Not pale: a light series has colour enough to read as its
+                // hue, not as a grey (CIELAB lightness and chroma).
+                let [lightness, a, b] = seen(*color, &SIGHTS[0]);
+                let chroma = a.hypot(b);
+                assert!(
+                    lightness < 65.0 || chroma >= 30.0,
+                    "series {index} is pale: L* {lightness:.0}, chroma {chroma:.0}"
                 );
                 for (other_index, other) in series.iter().enumerate().skip(index + 1) {
                     // Told apart with every kind of colour blindness.
