@@ -37,8 +37,8 @@ use crate::profile::{
 };
 use crate::results::{FilteredGrid, JUMP_CONTEXT_ROWS, MatchCount, QueryKind};
 use crate::session::{
-    GridLayoutPreference, MAX_LAYOUT_COLUMNS, MAX_ZOOM, MIN_ZOOM, SavedNumberFormat, SavedSortKey,
-    SessionState, SessionStore, TabView, ThemeChoice,
+    Accent, GridLayoutPreference, MAX_LAYOUT_COLUMNS, MAX_ZOOM, MIN_ZOOM, SavedNumberFormat,
+    SavedSortKey, SessionState, SessionStore, TabView, ThemeChoice,
 };
 use crate::state::{
     ColumnLayout, GridState, LoadState, MAX_COLUMN_WIDTH, MIN_COLUMN_WIDTH, ToolbarAvailability,
@@ -166,7 +166,8 @@ pub(crate) struct PaviApp {
     running_sql: Option<RunningSql>,
     show_inspector: bool,
     /// The palette last applied (`true` for light); `None` before the first frame.
-    light_applied: Option<bool>,
+    /// The theme (light or not) and accent the style was last built for.
+    light_applied: Option<(bool, Accent)>,
     show_safe_full_selection: bool,
     show_nested_selection: bool,
     workspace: Workspace,
@@ -454,9 +455,17 @@ impl PaviApp {
     fn apply_theme_choice(&mut self, ctx: &egui::Context) {
         let system_light = ctx.system_theme().map(|theme| theme == egui::Theme::Light);
         let light = self.session.preferences.theme.is_light(system_light);
-        if self.light_applied != Some(light) {
-            ui::theme::set_light(ctx, light);
-            self.light_applied = Some(light);
+        let accent = self.session.preferences.accent;
+        if self.light_applied != Some((light, accent)) {
+            ui::theme::set_theme(ctx, light, accent);
+            self.light_applied = Some((light, accent));
+        }
+    }
+
+    pub(super) fn set_accent(&mut self, accent: Accent) {
+        if self.session.preferences.accent != accent {
+            self.session.preferences.accent = accent;
+            self.persist_session();
         }
     }
 

@@ -2729,7 +2729,7 @@ fn profiles_every_column_and_compares_two_tabs() {
 
 #[test]
 fn applies_and_saves_the_theme_choice() {
-    use crate::session::ThemeChoice;
+    use crate::session::{Accent, ThemeChoice};
 
     let directory = TempDir::new().unwrap();
     let store = SessionStore::new(directory.path().join("session.json"));
@@ -2749,14 +2749,39 @@ fn applies_and_saves_the_theme_choice() {
     app.apply_theme_choice(&context);
     let system = (app.light_applied, ui::theme::panel());
     app.set_theme_choice(ThemeChoice::Dark);
+    app.set_accent(Accent::Oak);
+    app.apply_theme_choice(&context);
+    let oak = (
+        app.light_applied,
+        ui::theme::accent(),
+        context.style().visuals.selection.stroke.color,
+        store.load().preferences.accent,
+    );
+    app.set_accent(Accent::Blue);
     app.apply_theme_choice(&context);
 
     assert_eq!(
         light,
-        (Some(true), ui::theme::LIGHT.panel, ui::theme::LIGHT.panel)
+        (
+            Some((true, Accent::Blue)),
+            ui::theme::LIGHT.panel,
+            ui::theme::LIGHT.panel
+        )
     );
     // A context with no system theme reported draws dark.
-    assert_eq!(system, (Some(false), ui::theme::DARK.panel));
+    assert_eq!(system, (Some((false, Accent::Blue)), ui::theme::DARK.panel));
+    // The accent is applied, to the style too, and saved.
+    let oak_accent = ui::theme::DARK_ACCENTS[Accent::Oak.index()].accent;
+    assert_eq!(
+        oak,
+        (
+            Some((false, Accent::Oak)),
+            oak_accent,
+            oak_accent,
+            Accent::Oak
+        )
+    );
+    assert_eq!(ui::theme::accent(), ui::theme::DARK.accent);
     assert_eq!(ui::theme::panel(), ui::theme::DARK.panel);
     assert_eq!(
         context.style_of(egui::Theme::Light).visuals.panel_fill,

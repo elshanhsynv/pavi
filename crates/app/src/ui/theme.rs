@@ -1,8 +1,9 @@
 use super::spacing::Spacing;
+use crate::session::Accent;
 use eframe::egui::{self, Color32, FontFamily, FontId, Stroke};
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
 /// Every colour the UI uses. There are two: [`DARK`] and [`LIGHT`] (ADR 0010),
@@ -164,16 +165,269 @@ pub const LIGHT: Palette = Palette {
     chart_grid: Color32::from_rgb(228, 228, 231),
 };
 
-/// Whether [`LIGHT`] is in use; set only by [`set_light`].
+/// The colours that follow the accent the user picks (ADR 0025). Text and
+/// icons on `accent_fill` and the switch knob stay `on_accent` (white).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct AccentColors {
+    accent: Color32,
+    accent_fill: Color32,
+    switch_on: Color32,
+    selected: Color32,
+}
+
+const fn with_accent(base: Palette, colors: AccentColors) -> Palette {
+    Palette {
+        accent: colors.accent,
+        accent_fill: colors.accent_fill,
+        switch_on: colors.switch_on,
+        selected: colors.selected,
+        ..base
+    }
+}
+
+/// [`DARK`] in every accent, in the order of `Accent::ALL`; blue is
+/// [`DARK`] itself. Chart series keep their colours whatever the accent.
+pub const DARK_ACCENTS: [Palette; 10] = dark_accents(DARK);
+/// [`LIGHT`] in every accent, in the order of `Accent::ALL`.
+pub const LIGHT_ACCENTS: [Palette; 10] = light_accents(LIGHT);
+
+const fn dark_accents(base: Palette) -> [Palette; 10] {
+    [
+        // Blue
+        with_accent(
+            base,
+            AccentColors {
+                accent: Color32::from_rgb(120, 174, 237),
+                accent_fill: Color32::from_rgb(28, 113, 216),
+                switch_on: Color32::from_rgb(53, 132, 228),
+                selected: Color32::from_rgb(36, 65, 102),
+            },
+        ),
+        // Teal
+        with_accent(
+            base,
+            AccentColors {
+                accent: Color32::from_rgb(40, 175, 199),
+                accent_fill: Color32::from_rgb(29, 128, 146),
+                switch_on: Color32::from_rgb(33, 144, 164),
+                selected: Color32::from_rgb(30, 66, 74),
+            },
+        ),
+        // Green
+        with_accent(
+            base,
+            AccentColors {
+                accent: Color32::from_rgb(71, 182, 91),
+                accent_fill: Color32::from_rgb(52, 132, 66),
+                switch_on: Color32::from_rgb(58, 148, 74),
+                selected: Color32::from_rgb(38, 67, 45),
+            },
+        ),
+        // Yellow
+        with_accent(
+            base,
+            AccentColors {
+                accent: Color32::from_rgb(217, 147, 0),
+                accent_fill: Color32::from_rgb(158, 107, 0),
+                switch_on: Color32::from_rgb(198, 135, 0),
+                selected: Color32::from_rgb(84, 63, 22),
+            },
+        ),
+        // Orange
+        with_accent(
+            base,
+            AccentColors {
+                accent: Color32::from_rgb(255, 122, 39),
+                accent_fill: Color32::from_rgb(201, 77, 0),
+                switch_on: Color32::from_rgb(237, 91, 0),
+                selected: Color32::from_rgb(96, 49, 22),
+            },
+        ),
+        // Red
+        with_accent(
+            base,
+            AccentColors {
+                accent: Color32::from_rgb(240, 126, 139),
+                accent_fill: Color32::from_rgb(228, 31, 54),
+                switch_on: Color32::from_rgb(232, 66, 84),
+                selected: Color32::from_rgb(93, 34, 43),
+            },
+        ),
+        // Pink
+        with_accent(
+            base,
+            AccentColors {
+                accent: Color32::from_rgb(222, 132, 176),
+                accent_fill: Color32::from_rgb(203, 61, 130),
+                switch_on: Color32::from_rgb(213, 97, 153),
+                selected: Color32::from_rgb(88, 51, 71),
+            },
+        ),
+        // Purple
+        with_accent(
+            base,
+            AccentColors {
+                accent: Color32::from_rgb(194, 141, 212),
+                accent_fill: Color32::from_rgb(145, 65, 172),
+                switch_on: Color32::from_rgb(172, 99, 196),
+                selected: Color32::from_rgb(66, 41, 77),
+            },
+        ),
+        // Slate
+        with_accent(
+            base,
+            AccentColors {
+                accent: Color32::from_rgb(147, 162, 176),
+                accent_fill: Color32::from_rgb(100, 119, 137),
+                switch_on: Color32::from_rgb(111, 131, 150),
+                selected: Color32::from_rgb(55, 62, 70),
+            },
+        ),
+        // Oak
+        with_accent(
+            base,
+            AccentColors {
+                accent: Color32::from_rgb(226, 168, 92),
+                accent_fill: Color32::from_rgb(140, 82, 14),
+                switch_on: Color32::from_rgb(184, 119, 42),
+                selected: Color32::from_rgb(64, 50, 31),
+            },
+        ),
+    ]
+}
+
+const fn light_accents(base: Palette) -> [Palette; 10] {
+    [
+        // Blue
+        with_accent(
+            base,
+            AccentColors {
+                accent: Color32::from_rgb(26, 98, 192),
+                accent_fill: Color32::from_rgb(28, 113, 216),
+                switch_on: Color32::from_rgb(28, 113, 216),
+                selected: Color32::from_rgb(219, 232, 250),
+            },
+        ),
+        // Teal
+        with_accent(
+            base,
+            AccentColors {
+                accent: Color32::from_rgb(26, 115, 131),
+                accent_fill: Color32::from_rgb(29, 128, 146),
+                switch_on: Color32::from_rgb(29, 128, 146),
+                selected: Color32::from_rgb(219, 237, 240),
+            },
+        ),
+        // Green
+        with_accent(
+            base,
+            AccentColors {
+                accent: Color32::from_rgb(47, 119, 59),
+                accent_fill: Color32::from_rgb(52, 132, 66),
+                switch_on: Color32::from_rgb(52, 132, 66),
+                selected: Color32::from_rgb(223, 238, 226),
+            },
+        ),
+        // Yellow
+        with_accent(
+            base,
+            AccentColors {
+                accent: Color32::from_rgb(141, 96, 0),
+                accent_fill: Color32::from_rgb(158, 107, 0),
+                switch_on: Color32::from_rgb(158, 107, 0),
+                selected: Color32::from_rgb(246, 236, 214),
+            },
+        ),
+        // Orange
+        with_accent(
+            base,
+            AccentColors {
+                accent: Color32::from_rgb(181, 69, 0),
+                accent_fill: Color32::from_rgb(201, 77, 0),
+                switch_on: Color32::from_rgb(201, 77, 0),
+                selected: Color32::from_rgb(252, 229, 214),
+            },
+        ),
+        // Red
+        with_accent(
+            base,
+            AccentColors {
+                accent: Color32::from_rgb(207, 25, 45),
+                accent_fill: Color32::from_rgb(228, 31, 54),
+                switch_on: Color32::from_rgb(228, 31, 54),
+                selected: Color32::from_rgb(251, 221, 225),
+            },
+        ),
+        // Pink
+        with_accent(
+            base,
+            AccentColors {
+                accent: Color32::from_rgb(187, 50, 116),
+                accent_fill: Color32::from_rgb(203, 61, 130),
+                switch_on: Color32::from_rgb(203, 61, 130),
+                selected: Color32::from_rgb(248, 230, 239),
+            },
+        ),
+        // Purple
+        with_accent(
+            base,
+            AccentColors {
+                accent: Color32::from_rgb(145, 65, 172),
+                accent_fill: Color32::from_rgb(145, 65, 172),
+                switch_on: Color32::from_rgb(145, 65, 172),
+                selected: Color32::from_rgb(237, 225, 242),
+            },
+        ),
+        // Slate
+        with_accent(
+            base,
+            AccentColors {
+                accent: Color32::from_rgb(90, 107, 124),
+                accent_fill: Color32::from_rgb(100, 119, 137),
+                switch_on: Color32::from_rgb(100, 119, 137),
+                selected: Color32::from_rgb(232, 235, 238),
+            },
+        ),
+        // Oak
+        with_accent(
+            base,
+            AccentColors {
+                accent: Color32::from_rgb(140, 82, 14),
+                accent_fill: Color32::from_rgb(140, 82, 14),
+                switch_on: Color32::from_rgb(140, 82, 14),
+                selected: Color32::from_rgb(244, 224, 194),
+            },
+        ),
+    ]
+}
+
+/// Whether the light palettes are in use, and which accent; set only by
+/// [`set_theme`].
 static LIGHT_IN_USE: AtomicBool = AtomicBool::new(false);
+static ACCENT_IN_USE: AtomicUsize = AtomicUsize::new(0);
+
+/// The palette for a theme and an accent.
+pub fn palette_for(light: bool, accent: Accent) -> &'static Palette {
+    let (table, fallback) = if light {
+        (&LIGHT_ACCENTS, &LIGHT)
+    } else {
+        (&DARK_ACCENTS, &DARK)
+    };
+    table.get(accent.index()).unwrap_or(fallback)
+}
 
 /// The palette in use.
 pub fn palette() -> &'static Palette {
-    if LIGHT_IN_USE.load(Ordering::Relaxed) {
-        &LIGHT
-    } else {
-        &DARK
-    }
+    let light = LIGHT_IN_USE.load(Ordering::Relaxed);
+    let index = ACCENT_IN_USE.load(Ordering::Relaxed);
+    let accent = Accent::ALL.get(index).copied().unwrap_or_default();
+    palette_for(light, accent)
+}
+
+/// What an accent looks like in the theme in use: the colour of its swatch
+/// in the file menu.
+pub fn accent_swatch(accent: Accent) -> Color32 {
+    palette_for(LIGHT_IN_USE.load(Ordering::Relaxed), accent).switch_on
 }
 
 pub fn background() -> Color32 {
@@ -484,25 +738,25 @@ fn fonts() -> egui::FontDefinitions {
     fonts
 }
 
-/// Loads the fonts and applies the dark style. Called once, before the
-/// first frame; [`set_light`] switches the palette afterwards.
+/// Loads the fonts and applies the dark style in blue. Called once, before
+/// the first frame; [`set_theme`] switches the palette afterwards.
 pub fn apply(ctx: &egui::Context) {
     ctx.set_fonts(fonts());
-    set_light(ctx, false);
+    set_theme(ctx, false, Accent::Blue);
 }
 
-/// Switches every colour to the light (`true`) or dark palette. The style is
-/// written to both of egui's theme slots, so egui following the system theme
-/// can't swap in a style PAVI didn't make.
-pub fn set_light(ctx: &egui::Context, light: bool) {
+/// Switches every colour to the light (`true`) or dark palette in `accent`.
+/// The style is written to both of egui's theme slots, so egui following
+/// the system theme can't swap in a style PAVI didn't make.
+pub fn set_theme(ctx: &egui::Context, light: bool, accent: Accent) {
     LIGHT_IN_USE.store(light, Ordering::Relaxed);
-    let style = Arc::new(style(ctx, light));
+    ACCENT_IN_USE.store(accent.index(), Ordering::Relaxed);
+    let style = Arc::new(style(ctx, light, palette_for(light, accent)));
     ctx.set_style_of(egui::Theme::Dark, Arc::clone(&style));
     ctx.set_style_of(egui::Theme::Light, style);
 }
 
-fn style(ctx: &egui::Context, light: bool) -> egui::Style {
-    let palette = if light { &LIGHT } else { &DARK };
+fn style(ctx: &egui::Context, light: bool, palette: &Palette) -> egui::Style {
     let mut style = (*ctx.style()).clone();
     let mut visuals = if light {
         egui::Visuals::light()
@@ -627,7 +881,7 @@ mod tests {
 
     #[test]
     fn both_palettes_keep_text_legible() {
-        for palette in [&DARK, &LIGHT] {
+        for palette in DARK_ACCENTS.iter().chain(LIGHT_ACCENTS.iter()) {
             for surface in [
                 palette.background,
                 palette.stripe,
@@ -742,11 +996,25 @@ mod tests {
     }
 
     #[test]
+    fn blue_is_the_base_palette_and_every_accent_differs() {
+        assert_eq!(DARK_ACCENTS[0], DARK);
+        assert_eq!(LIGHT_ACCENTS[0], LIGHT);
+        for table in [&DARK_ACCENTS, &LIGHT_ACCENTS] {
+            for (index, palette) in table.iter().enumerate() {
+                // Only the accent colours change; chart series stay.
+                assert_eq!(palette.background, table[0].background);
+                assert_eq!(palette.chart_series, table[0].chart_series);
+                for other in table.iter().skip(index + 1) {
+                    assert_ne!(palette.accent, other.accent);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn chart_series_stay_apart() {
-        for palette in [&DARK, &LIGHT] {
+        for palette in DARK_ACCENTS.iter().chain(LIGHT_ACCENTS.iter()) {
             let series = palette.chart_series;
-            // The first is the accent.
-            assert_eq!(series[0], palette.accent);
             for (index, color) in series.iter().enumerate() {
                 // Marks on the plot: WCAG 1.4.11 non-text contrast, with room.
                 assert!(

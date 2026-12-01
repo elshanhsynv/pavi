@@ -204,6 +204,7 @@ impl PaviApp {
         let mut refresh = false;
         let mut compare = false;
         let mut theme_choice = None;
+        let mut accent_choice = None;
         let mut zoom = None;
         let mut shortcuts = false;
         let mut clear_recent = false;
@@ -256,6 +257,25 @@ impl PaviApp {
                     ],
                 ) {
                     theme_choice = Some(choice);
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.add_space(Spacing::Md.px());
+                ui.label(RichText::new("Accent").color(theme::muted()));
+                ui.add_space(Spacing::Sm.px());
+                ui.spacing_mut().item_spacing.x = Spacing::Xs.px();
+                let current = self.session.preferences.accent;
+                for accent in Accent::ALL {
+                    if widgets::accent_swatch(
+                        ui,
+                        theme::accent_swatch(accent),
+                        accent == current,
+                        accent.label(),
+                    )
+                    .clicked()
+                    {
+                        accent_choice = Some(accent);
+                    }
                 }
             });
             ui.horizontal(|ui| {
@@ -347,6 +367,9 @@ impl PaviApp {
         }
         if compare {
             self.open_compare();
+        }
+        if let Some(accent) = accent_choice {
+            self.set_accent(accent);
         }
         if let Some(choice) = theme_choice {
             self.set_theme_choice(choice);
