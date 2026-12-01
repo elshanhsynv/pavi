@@ -105,6 +105,18 @@ impl PaviApp {
                             )
                             .on_hover_text("Show, hide, reorder and resize columns");
                             self.sort_menu(ui, compact);
+                            widgets::menu(
+                                ui,
+                                "steps",
+                                Some(Icon::History),
+                                label("Steps"),
+                                false,
+                                super::steps::STEPS_MENU_WIDTH,
+                                |ui| {
+                                    self.steps_menu(ui);
+                                },
+                            )
+                            .on_hover_text("Undo, the steps applied to this view, and saved views");
                         });
                         ui.add_space(Spacing::Sm.px());
                         self.filter_box(ui, available);

@@ -58,6 +58,8 @@ Each budget is a named constant. Change it in one place and update this table.
 | Log file and crash reports | 1 MB, then it becomes `pavi.old.log` (2 MB in all); the newest 5 crash reports | `logging::MAX_LOG_BYTES`, `MAX_CRASH_REPORTS` |
 | Remote request in flight (ADR 0015) | one `pavi-http` helper thread per waiting worker; a cancel is noticed within 50 ms, and the abandoned request stops at its next 64 KB of body or its timeout | `remote::INTERRUPT_POLL`, `BODY_CHUNK_BYTES` |
 | Query history | 50 entries / 256 KB | `session::MAX_HISTORY_*` |
+| Undo history (ADR 0031) | 50 views per tab, each its filter text and the column names it changes; looked at only when the grid's generation or the layout's revision changes | `view::MAX_UNDO_STEPS` |
+| Saved views (ADR 0031) | 50, names ≤ 80 characters, filters ≤ 16 KB, order and hidden ≤ 2,048 names each | `session::MAX_SAVED_VIEWS`, `MAX_SAVED_NAME_CHARS`, `MAX_SAVED_FILTER_BYTES`, `MAX_LAYOUT_COLUMNS` |
 | Saved queries | 100, each ≤ 16 KB, names ≤ 80 characters | `session::MAX_SAVED_QUERIES`, `MAX_QUERY_BYTES`, `MAX_SAVED_NAME_CHARS` |
 | SQL completions shown | 8 | `sql_editor::MAX_SUGGESTIONS` |
 | Open tabs | 16; each parked tab keeps its own bounded pages, result window and footer metadata, so the per-dataset budgets above apply per tab | `tabs::MAX_TABS` (= `session::MAX_OPEN_FILES`) |

@@ -8,6 +8,8 @@ matches the tag as the GitHub Release notes, so write entries for users.
 ## [Unreleased]
 
 ### Added
+- Undo and redo filters, sorts and column changes with Ctrl+Z and Ctrl+Y, per tab.
+- A Steps menu lists what the grid's view applies, each step with a × to take it away, and saves views by name to apply again, on this file or any file with the same columns.
 - Add a column with a formula, from a column's menu or the top bar: the formula is checked as you type, and the file's columns and the functions are a click away.
 - Calculations gain `LEFT`, `RIGHT`, `LTRIM`, `RTRIM`, `POSITION`, `IF`, `NULLIF`, `FLOOR`, `CEIL`, `GREATEST`, `LEAST`, `POWER`, `SQRT`, `MONTHNAME`, `DAYNAME` and `STRFTIME`.
 - Select several cells to see their sum, average and count in the status bar; hover for the minimum and maximum.

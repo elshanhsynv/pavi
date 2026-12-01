@@ -26,6 +26,8 @@ pub const MAX_SAVED_FILTER_BYTES: usize = 16 * 1024;
 pub const MAX_SAVED_SORT_KEYS: usize = 8;
 /// Files whose import options the user chose, kept to read them the same way.
 pub const MAX_SAVED_IMPORTS: usize = 32;
+/// Views saved under a name (ADR 0031).
+pub const MAX_SAVED_VIEWS: usize = 50;
 /// The interface zoom the app allows, as a factor of the normal size.
 pub const MIN_ZOOM: f32 = 0.5;
 pub const MAX_ZOOM: f32 = 2.0;
@@ -186,6 +188,38 @@ impl TabView {
     }
 }
 
+/// What the grid shows of a file, by column name (ADR 0031): the steps undo
+/// goes back through and a saved view keeps. Column widths are not part of
+/// it, so dragging a column's edge is not a step.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, Eq, PartialEq)]
+#[serde(default)]
+pub struct GridView {
+    /// Filter text as the filter box takes it; empty for none.
+    pub filter: String,
+    pub sort: Vec<SavedSortKey>,
+    /// Every column in the order shown; empty for the file's own order.
+    pub order: Vec<String>,
+    pub hidden: Vec<String>,
+    /// Shown columns pinned to the left.
+    pub pinned: usize,
+    pub number_formats: BTreeMap<String, SavedNumberFormat>,
+}
+
+impl GridView {
+    /// Nothing applied: every column, in file order, unfiltered and unsorted.
+    pub fn is_plain(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// A view the user saved under a name, to apply to any file with its columns.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, Eq, PartialEq)]
+#[serde(default)]
+pub struct SavedView {
+    pub name: String,
+    pub view: GridView,
+}
+
 /// How the user chose to read a CSV or JSON file (ADR 0020), kept by path so
 /// every later open of it (Reload, the recent list, tabs at start) reads it
 /// the same way. Text fields, so an unknown value from another version reads
@@ -254,6 +288,8 @@ pub struct SessionState {
     pub query_history: Vec<QueryHistoryEntry>,
     /// Sorted by name, ignoring case.
     pub saved_queries: Vec<SavedQuery>,
+    /// Sorted by name, ignoring case (ADR 0031).
+    pub saved_views: Vec<SavedView>,
     pub preferences: Preferences,
     /// The filter and sort of open tabs that had one, by path.
     pub tab_views: Vec<TabView>,
@@ -275,6 +311,7 @@ impl Default for SessionState {
             sql_input: String::new(),
             query_history: Vec::new(),
             saved_queries: Vec::new(),
+            saved_views: Vec::new(),
             preferences: Preferences {
                 inspector_visible: true,
                 ..Preferences::default()
@@ -398,6 +435,64 @@ impl SessionState {
         Ok(name)
     }
 
+    /// Saves `view` as `name`, replacing a saved view of the same name
+    /// (ignoring case). Returns the name it was saved under, or why it was not.
+    pub fn save_view(&mut self, name: &str, view: &GridView) -> Result<String, String> {
+        let name = name
+            .trim()
+            .chars()
+            .take(MAX_SAVED_NAME_CHARS)
+            .collect::<String>();
+        if name.is_empty() {
+            return Err("Give the view a name first".to_owned());
+        }
+        if view.is_plain() {
+            return Err(
+                "There is nothing to save yet: filter, sort or change the columns first".to_owned(),
+            );
+        }
+        if view.filter.len() > MAX_SAVED_FILTER_BYTES {
+            return Err(format!(
+                "Filters longer than {} KB cannot be saved",
+                MAX_SAVED_FILTER_BYTES / 1024
+            ));
+        }
+        if view.order.len() > MAX_LAYOUT_COLUMNS || view.hidden.len() > MAX_LAYOUT_COLUMNS {
+            return Err(format!(
+                "Views of more than {MAX_LAYOUT_COLUMNS} columns cannot be saved"
+            ));
+        }
+        let existing = self
+            .saved_views
+            .iter()
+            .position(|saved| saved.name.eq_ignore_ascii_case(&name));
+        match existing {
+            Some(index) => self.saved_views[index].view = view.clone(),
+            None if self.saved_views.len() >= MAX_SAVED_VIEWS => {
+                return Err(format!(
+                    "At most {MAX_SAVED_VIEWS} views can be saved; delete one first"
+                ));
+            }
+            None => self.saved_views.push(SavedView {
+                name: name.clone(),
+                view: view.clone(),
+            }),
+        }
+        self.sort_saved_views();
+        Ok(name)
+    }
+
+    pub fn remove_saved_view(&mut self, index: usize) {
+        if index < self.saved_views.len() {
+            self.saved_views.remove(index);
+        }
+    }
+
+    fn sort_saved_views(&mut self) {
+        self.saved_views
+            .sort_by_key(|saved| saved.name.to_lowercase());
+    }
+
     pub fn remove_saved_query(&mut self, index: usize) {
         if index < self.saved_queries.len() {
             self.saved_queries.remove(index);
@@ -510,6 +605,24 @@ impl SessionState {
         }
         self.saved_queries.truncate(MAX_SAVED_QUERIES);
         self.sort_saved_queries();
+        self.saved_views.retain(|saved| {
+            !saved.name.trim().is_empty()
+                && !saved.view.is_plain()
+                && saved.view.filter.len() <= MAX_SAVED_FILTER_BYTES
+                && saved.view.order.len() <= MAX_LAYOUT_COLUMNS
+                && saved.view.hidden.len() <= MAX_LAYOUT_COLUMNS
+        });
+        for saved in &mut self.saved_views {
+            saved.name = saved.name.chars().take(MAX_SAVED_NAME_CHARS).collect();
+            saved.view.sort.truncate(MAX_SAVED_SORT_KEYS);
+            for format in saved.view.number_formats.values_mut() {
+                format.decimals = format
+                    .decimals
+                    .map(|decimals| decimals.min(parquet_reader::MAX_FORMAT_DECIMALS));
+            }
+        }
+        self.saved_views.truncate(MAX_SAVED_VIEWS);
+        self.sort_saved_views();
         self.preferences.grid_layouts.retain(|layout| {
             !layout.schema_key.is_empty() && layout.order.len() <= MAX_LAYOUT_COLUMNS
         });
@@ -685,6 +798,63 @@ fn still_there(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use tempfile::TempDir;
+
+    #[test]
+    fn saves_views_by_name_within_bounds() {
+        let mut state = SessionState::default();
+        let view = GridView {
+            filter: "a > 1".to_owned(),
+            ..GridView::default()
+        };
+        assert!(state.save_view("  ", &view).is_err());
+        assert!(
+            state
+                .save_view("plain", &GridView::default())
+                .unwrap_err()
+                .contains("nothing to save")
+        );
+        assert_eq!(state.save_view(" b view ", &view).unwrap(), "b view");
+        state.save_view("A view", &view).unwrap();
+        let wider = GridView {
+            pinned: 2,
+            ..view.clone()
+        };
+        // The same name, ignoring case, replaces it.
+        state.save_view("a VIEW", &wider).unwrap();
+        let names = state
+            .saved_views
+            .iter()
+            .map(|saved| saved.name.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["A view", "b view"]);
+        assert_eq!(state.saved_views[0].view.pinned, 2);
+        for index in 0..MAX_SAVED_VIEWS {
+            let _ = state.save_view(&format!("v{index}"), &view);
+        }
+        assert_eq!(state.saved_views.len(), MAX_SAVED_VIEWS);
+        assert!(
+            state
+                .save_view("one more", &view)
+                .unwrap_err()
+                .contains("At most")
+        );
+        let huge = GridView {
+            filter: "x".repeat(MAX_SAVED_FILTER_BYTES + 1),
+            ..GridView::default()
+        };
+        assert!(state.save_view("huge", &huge).is_err());
+
+        // Kept in the session file; anything out of bounds is dropped on load.
+        let mut loaded: SessionState =
+            serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap();
+        loaded.saved_views.push(SavedView {
+            name: "plain".to_owned(),
+            view: GridView::default(),
+        });
+        loaded.normalize();
+        assert_eq!(loaded.saved_views.len(), MAX_SAVED_VIEWS);
+        assert_eq!(loaded.saved_views, state.saved_views);
+    }
 
     use super::*;
 
