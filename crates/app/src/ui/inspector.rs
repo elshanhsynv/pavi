@@ -65,8 +65,9 @@ impl PaviApp {
             widgets::detail(ui, "Row", theme::number(cell.row + 1));
             widgets::detail(ui, "Column", &cell.name);
             ui.add_space(Spacing::Xs.px());
+            // Sunk into the card: the panel colour, like GNOME's inset views.
             egui::Frame::new()
-                .fill(theme::background())
+                .fill(theme::panel())
                 .stroke(egui::Stroke::new(1.0_f32, theme::border()))
                 .corner_radius(theme::RADIUS)
                 .inner_margin(Spacing::Md.symmetric(Spacing::Sm))

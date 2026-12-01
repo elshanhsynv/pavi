@@ -21,7 +21,8 @@ Each token is a field of `Palette` (`theme::DARK`, `theme::LIGHT`), read in UI c
 |---|---|
 | `background()` | Deepest surface: text inputs, grid body (`extreme_bg_color`) |
 | `stripe()` | Alternate grid rows |
-| `panel()` | Bars, the Inspector, popups and windows |
+| `panel()` | Bars, the Inspector sidebar, popups and windows; the Cell value box sunk into its card |
+| `card()` | The Inspector's section cards (GNOME's boxed lists). Held to the same contrast as the other surfaces |
 | `header()` | Grid header, resting control fill, the row of the selected cell |
 | `hover()` | A control or header under the pointer |
 | `raised()` | The chosen option of a `segmented` switch, raised on its `hover()` track |
@@ -77,7 +78,7 @@ The text font comes from the system, read once before the first frame (`app::app
 - `segmented`: a switch between a few options (Grid / SQL, the chart source and type, the theme), drawn as GNOME's toggle group: a `hover()` track with the chosen option raised in `raised()`.
 - `window_button`, `divider`: top-bar pieces. Window buttons are GNOME's round ones: a 24 px circle (`WINDOW_BUTTON_CIRCLE`) in a 36 px wide slot (`WINDOW_BUTTON_WIDTH`), `window_button()` at rest and `window_button_hover()` under the pointer; close turns `close_hover()` with an `on_close_hover()` cross.
 - `elided`: one line of text cut with "…" at a width (tool buttons, tabs).
-- `section`, `detail`: collapsible Inspector sections and their "label  value" rows.
+- `section`, `detail`: collapsible Inspector sections and their "label  value" rows, drawn as GNOME's preferences groups: a heading row (chevron, semibold title, optional note), then the rows on a `card()` card with a 1px `border()` and `WINDOW_RADIUS` corners, 8 px in from the sidebar's edges and 12 px apart. A selected row is an inset `RADIUS` fill inside the card.
 - `error`: error text in the one error color.
 - `placeholder`: centered empty, loading and error states.
 

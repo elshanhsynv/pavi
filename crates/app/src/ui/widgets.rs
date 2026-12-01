@@ -35,6 +35,17 @@ const SECTION_CHEVRON_X: f32 = 14.0;
 const SECTION_TITLE_X: f32 = 26.0;
 /// Gap between a segmented switch's track and its raised chosen option.
 const SEGMENT_INSET: f32 = 3.0;
+/// Space between the Inspector's edges and its section cards, and below
+/// each card.
+const CARD_MARGIN: i8 = 8;
+const CARD_GAP: i8 = 12;
+/// Space inside a section card around its rows.
+const CARD_PADDING: egui::Margin = egui::Margin {
+    left: 12,
+    right: 12,
+    top: 6,
+    bottom: 8,
+};
 /// Width of the label in a "label  value" row.
 const DETAIL_LABEL_WIDTH: f32 = 88.0;
 
@@ -587,7 +598,8 @@ pub fn primary_button(ui: &mut egui::Ui, glyph: Option<Icon>, label: &str) -> Re
     response
 }
 
-/// A collapsible Inspector section: a title row, then `body` when open.
+/// A collapsible Inspector section, as GNOME draws a preferences group: a
+/// heading row, then `body` on a rounded card when open.
 pub fn section(
     ui: &mut egui::Ui,
     title: &str,
@@ -604,14 +616,15 @@ pub fn section(
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::CollapsingHeader, ui.is_enabled(), title)
     });
-    if response.hovered() {
-        ui.painter().rect_filled(rect, 0.0, theme::header());
-    }
     chevron(
         ui,
         egui::pos2(rect.left() + SECTION_CHEVRON_X, rect.center().y),
         open,
-        theme::muted(),
+        if response.hovered() {
+            theme::text()
+        } else {
+            theme::muted()
+        },
     );
     ui.painter().text(
         egui::pos2(rect.left() + SECTION_TITLE_X, rect.center().y),
@@ -635,25 +648,23 @@ pub fn section(
     }
     if open {
         egui::Frame::new()
-            .inner_margin(egui::Margin {
-                left: 12,
-                right: 10,
-                top: 2,
-                bottom: 10,
+            .outer_margin(egui::Margin {
+                left: CARD_MARGIN,
+                right: CARD_MARGIN,
+                top: 0,
+                bottom: CARD_GAP,
             })
+            .fill(theme::card())
+            .stroke(Stroke::new(1.0_f32, theme::border()))
+            .corner_radius(theme::WINDOW_RADIUS)
+            .inner_margin(CARD_PADDING)
             .show(ui, |ui| {
+                ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing = Spacing::Sm.vec(Spacing::Xs);
                 ui.spacing_mut().interact_size.y = theme::DETAIL_ROW_HEIGHT;
                 body(ui);
             });
     }
-    let line = ui.available_rect_before_wrap();
-    ui.painter().hline(
-        line.x_range(),
-        line.top(),
-        Stroke::new(1.0_f32, theme::border()),
-    );
-    ui.add_space(1.0);
 }
 
 /// A "label  value" row. Long values are cut and shown in full on hover.
