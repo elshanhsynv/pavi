@@ -164,6 +164,8 @@ pub(crate) struct PaviApp {
     profile: ProfileState,
     /// The column filter dialog, when open (ADR 0027).
     column_filter: Option<crate::column_filter::ColumnFilter>,
+    /// The Summarize dialog (ADR 0028).
+    summarize: crate::summarize::SummarizeState,
     /// The pointer is over the filter box's column suggestions, so they stay
     /// while a click on one takes focus from the box.
     filter_suggestions_hovered: bool,
@@ -239,6 +241,8 @@ enum HeaderAction {
     Pin(usize),
     /// Open the filter dialog of a source column.
     Filter(usize),
+    /// Open the Summarize dialog grouping rows by this column.
+    Summarize(String),
 }
 
 /// Completions for the word being typed in the SQL editor.
@@ -417,6 +421,7 @@ impl PaviApp {
             },
             profile: ProfileState::default(),
             column_filter: None,
+            summarize: crate::summarize::SummarizeState::default(),
             filter_suggestions_hovered: false,
             session_store,
             session,
@@ -922,6 +927,8 @@ impl PaviApp {
             std::path::absolute(&path).unwrap_or(path)
         };
         self.close_column_filter();
+        self.summarize.cancel();
+        self.summarize = crate::summarize::SummarizeState::default();
         self.cancel_tab_work();
         self.pending_view = None;
         self.show_safe_full_selection = false;
@@ -1128,6 +1135,7 @@ impl PaviApp {
             }
             Some(HeaderAction::CountValues(source)) => self.count_values(source),
             Some(HeaderAction::Filter(source)) => self.open_column_filter(source),
+            Some(HeaderAction::Summarize(column)) => self.open_summarize(Some(column)),
             Some(HeaderAction::Pin(count)) => {
                 self.column_layout.set_pinned(count);
                 self.save_column_layout();
@@ -3104,6 +3112,7 @@ impl eframe::App for PaviApp {
         self.poll_filtered();
         self.poll_chart();
         self.poll_column_filter();
+        self.poll_summarize();
         self.poll_profile();
         self.poll_file_profile();
         self.poll_export();
@@ -3114,6 +3123,7 @@ impl eframe::App for PaviApp {
         ui::toolbar::window_edge(ctx);
         self.show_chart_window(ctx);
         self.show_column_filter_window(ctx);
+        self.show_summarize_window(ctx);
         self.show_file_profile_window(ctx);
         self.show_compare_window(ctx);
         self.show_import_window(ctx);

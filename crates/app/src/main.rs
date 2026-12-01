@@ -19,6 +19,7 @@ mod results;
 mod session;
 mod sql_editor;
 mod state;
+mod summarize;
 
 use eframe::egui;
 use std::path::PathBuf;

@@ -27,6 +27,8 @@ pub enum Icon {
     Plus,
     /// A funnel: a filter.
     Filter,
+    /// A small table: a summary.
+    Table,
 }
 
 const ICON_STROKE: f32 = 1.5;
@@ -228,6 +230,17 @@ pub fn icon(ui: &egui::Ui, center: Pos2, glyph: Icon, color: Color32) {
         Icon::Plus => {
             line(&[(0.0, -5.5), (0.0, 5.5)]);
             line(&[(-5.5, 0.0), (5.5, 0.0)]);
+        }
+        Icon::Table => {
+            line(&[
+                (-6.0, -5.0),
+                (6.0, -5.0),
+                (6.0, 5.0),
+                (-6.0, 5.0),
+                (-6.0, -5.0),
+            ]);
+            line(&[(-6.0, -1.5), (6.0, -1.5)]);
+            line(&[(-1.5, -5.0), (-1.5, 5.0)]);
         }
         Icon::Filter => line(&[
             (-6.0, -5.0),

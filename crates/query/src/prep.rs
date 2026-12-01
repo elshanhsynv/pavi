@@ -392,22 +392,24 @@ fn compute_table(
     let mut writer = TempTableWriter::new(&schema)?;
     let mut execution = engine.execute(&plan, GenerationId(0))?;
     let done = context.joins_done.get();
+    let mut read_rows = 0_u64;
     loop {
         if context.cancelled() {
             execution.cancel();
             return Err(Cancelled.into());
         }
-        if let Some(scanned) = execution.scanned_rows() {
-            let fraction = (scanned as f64 / total as f64).min(1.0);
-            context.progress.store(
-                progress_units(done, fraction, context.joins),
-                Ordering::Relaxed,
-            );
-        }
+        // A plain scan reports no position; the rows read so far stand in.
+        let scanned = execution.scanned_rows().unwrap_or(read_rows).max(read_rows);
+        let fraction = (scanned as f64 / total as f64).min(1.0);
+        context.progress.store(
+            progress_units(done, fraction, context.joins),
+            Ordering::Relaxed,
+        );
         let Some(batch) = execution.next_batch()? else {
             break;
         };
         let batch = batch.batch;
+        read_rows = read_rows.saturating_add(u64::try_from(batch.num_rows()).unwrap_or(u64::MAX));
         let batch = if keep_input {
             batch
         } else {

@@ -431,7 +431,7 @@ fn series_field(
 }
 
 /// One "label  control" row of the chart form.
-fn field(ui: &mut egui::Ui, label: &str, body: impl FnOnce(&mut egui::Ui)) {
+pub(super) fn field(ui: &mut egui::Ui, label: &str, body: impl FnOnce(&mut egui::Ui)) {
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(
             egui::vec2(FIELD_LABEL_WIDTH, theme::CONTROL_HEIGHT),
@@ -450,7 +450,7 @@ fn field(ui: &mut egui::Ui, label: &str, body: impl FnOnce(&mut egui::Ui)) {
 
 /// One measure of a summary chart: what to compute, and of which column,
 /// with its series colour. Gives whether it was removed.
-fn measure_field(
+pub(super) fn measure_field(
     ui: &mut egui::Ui,
     label: &str,
     index: usize,
@@ -518,7 +518,12 @@ fn column_field(
 }
 
 /// A column name box and a menu of the file's columns to pick from.
-fn column_picker(ui: &mut egui::Ui, id_salt: &str, value: &mut String, names: &[String]) {
+pub(super) fn column_picker(
+    ui: &mut egui::Ui,
+    id_salt: &str,
+    value: &mut String,
+    names: &[String],
+) {
     {
         ui.add(
             egui::TextEdit::singleline(value)
@@ -550,7 +555,7 @@ fn column_picker(ui: &mut egui::Ui, id_salt: &str, value: &mut String, names: &[
     }
 }
 
-fn caption(ui: &mut egui::Ui, text: &str) {
+pub(super) fn caption(ui: &mut egui::Ui, text: &str) {
     ui.label(
         RichText::new(text)
             .font(theme::small())

@@ -797,6 +797,21 @@ impl PaviApp {
         }
         if ui
             .add_enabled_ui(available.enabled(ToolbarCommand::Charts), |ui| {
+                widgets::tool_button(ui, Some(Icon::Table), "", self.summarize.visible)
+            })
+            .inner
+            .on_hover_text("Summarize: rows by a column, with counts, totals or averages")
+            .clicked()
+        {
+            if self.summarize.visible {
+                self.summarize.cancel();
+                self.summarize.visible = false;
+            } else {
+                self.open_summarize(None);
+            }
+        }
+        if ui
+            .add_enabled_ui(available.enabled(ToolbarCommand::Charts), |ui| {
                 widgets::tool_button(ui, Some(Icon::Chart), "", self.chart.visible)
             })
             .inner

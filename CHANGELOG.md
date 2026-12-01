@@ -8,6 +8,7 @@ matches the tag as the GitHub Release notes, so write entries for users.
 ## [Unreleased]
 
 ### Added
+- Summarize without SQL: the table button in the top bar (or "Summarize by this column" in a column's menu) groups rows by up to three columns, dates by day to year, and shows counts, sums, averages, minimums or maximums for each group. "Spread a column's values across" makes a pivot: its 20 most common values become columns, with Other and a Total. The summary runs as a SQL query you can change or save, and follows the grid's filter.
 - Charts summarize the whole file: pick a column to group by and what to show for each group (count rows, or the sum, average, minimum or maximum of a column), and dates by day, week, month, quarter or year. Every row is counted, not a sample; the largest groups are drawn, with the rest added up as "Other", and the grid's filter applies. This is the new default chart source; "SQL query" and "Current result" still chart rows as before.
 - Bar charts label dates as dates (`2024-03-01`) instead of day numbers, and can group by any text column.
 - Filter without typing: "Filter…" in a column's menu lists its values with their rows to tick, and offers a range for numbers, periods such as "Last 30 days" for dates, and contains / starts with / ends with for text. The values listed are those of the rows the other columns' filters keep.
@@ -15,6 +16,9 @@ matches the tag as the GitHub Release notes, so write entries for users.
 - The filter box suggests column names as you type; Tab takes one.
 - Clicking a value in a column's profile filters the rows to it.
 - Filters take `starts with` and `ends with`, e.g. `city starts with "San"`.
+
+### Changed
+- A query that prepares rows (a join, a subquery, a calculation) shows "preparing rows" and its progress; a calculation used to stay at 0% until it finished.
 
 ## [0.9.0] - 2026-12-01
 
