@@ -36,6 +36,10 @@ pub enum FilterOp {
     Eq,
     Ne,
     Contains,
+    /// Text that begins with the value (matching case, as `contains`).
+    StartsWith,
+    /// Text that ends with the value (matching case, as `contains`).
+    EndsWith,
     Gt,
     Ge,
     Lt,
@@ -47,6 +51,32 @@ pub enum FilterOp {
     IsNull,
     /// The value is ignored.
     IsNotNull,
+}
+
+impl FilterOp {
+    /// `contains`, `starts with` and `ends with`: tests on part of a text.
+    pub fn is_text_test(&self) -> bool {
+        matches!(self, Self::Contains | Self::StartsWith | Self::EndsWith)
+    }
+
+    /// The operator as the filter box writes it.
+    pub fn keyword(&self) -> &'static str {
+        match self {
+            Self::Eq => "==",
+            Self::Ne => "!=",
+            Self::Contains => "contains",
+            Self::StartsWith => "starts with",
+            Self::EndsWith => "ends with",
+            Self::Gt => ">",
+            Self::Ge => ">=",
+            Self::Lt => "<",
+            Self::Le => "<=",
+            Self::Like => "LIKE",
+            Self::NotLike => "NOT LIKE",
+            Self::IsNull => "IS NULL",
+            Self::IsNotNull => "IS NOT NULL",
+        }
+    }
 }
 
 /// One `column OP value` test. A null cell passes only `IS NULL`.
@@ -81,6 +111,7 @@ impl FilterExpr {
     /// part    := test (AND test)*
     /// test    := ( filter )
     ///          | column OP value            OP: == = != <> > >= < <= contains
+    ///                                         starts with, ends with
     ///          | column [NOT] IN (value, ...)
     ///          | column [NOT] BETWEEN value AND value
     ///          | column [NOT] LIKE pattern  % any run of characters, _ one character
@@ -376,11 +407,14 @@ impl std::fmt::Display for Comparison {
             FilterOp::Lt => "<",
             FilterOp::Le => "<=",
             FilterOp::Contains => "contains",
+            FilterOp::StartsWith => "starts with",
+            FilterOp::EndsWith => "ends with",
             FilterOp::Like => "LIKE",
             FilterOp::NotLike => "NOT LIKE",
         };
         let keyword = [
-            "and", "or", "not", "in", "between", "like", "is", "null", "contains",
+            "and", "or", "not", "in", "between", "like", "is", "null", "contains", "starts",
+            "ends", "with",
         ]
         .iter()
         .any(|keyword| self.value.eq_ignore_ascii_case(keyword));
@@ -657,6 +691,8 @@ fn parse_test(input: &str, levels: &[Option<usize>]) -> Result<FilterExpr> {
         (&["not", "like"][..], FilterOp::NotLike),
         (&["like"][..], FilterOp::Like),
         (&["contains"][..], FilterOp::Contains),
+        (&["starts", "with"][..], FilterOp::StartsWith),
+        (&["ends", "with"][..], FilterOp::EndsWith),
     ] {
         if let Some((start, end)) = keyword(words) {
             return Ok(FilterExpr::compare(
@@ -722,8 +758,8 @@ impl Comparison {
         if !is_comparable(data_type) {
             bail!("filtering is not supported for {data_type:?} columns");
         }
-        if self.op == FilterOp::Contains && !is_string(data_type) {
-            bail!("contains is only supported for text columns");
+        if self.op.is_text_test() && !is_string(data_type) {
+            bail!("{} is only supported for text columns", self.op.keyword());
         }
         if matches!(self.op, FilterOp::Like | FilterOp::NotLike) {
             if !is_string(data_type) {
@@ -1048,7 +1084,12 @@ impl Comparison {
             | FilterOp::Ge
             | FilterOp::Lt
             | FilterOp::Le => {}
-            FilterOp::IsNull | FilterOp::Contains | FilterOp::Like | FilterOp::NotLike => {
+            FilterOp::IsNull
+            | FilterOp::Contains
+            | FilterOp::StartsWith
+            | FilterOp::EndsWith
+            | FilterOp::Like
+            | FilterOp::NotLike => {
                 return false;
             }
         }
@@ -1479,6 +1520,8 @@ fn compare_number(left: Number, right: Number, op: &FilterOp) -> bool {
         FilterOp::Lt => ordering == Some(Ordering::Less),
         FilterOp::Le => matches!(ordering, Some(Ordering::Less | Ordering::Equal)),
         FilterOp::Contains
+        | FilterOp::StartsWith
+        | FilterOp::EndsWith
         | FilterOp::Like
         | FilterOp::NotLike
         | FilterOp::IsNull
@@ -1491,6 +1534,8 @@ fn compare_str(left: &str, right: &str, op: &FilterOp) -> bool {
         FilterOp::Eq => left == right,
         FilterOp::Ne => left != right,
         FilterOp::Contains => left.contains(right),
+        FilterOp::StartsWith => left.starts_with(right),
+        FilterOp::EndsWith => left.ends_with(right),
         FilterOp::Gt => left > right,
         FilterOp::Ge => left >= right,
         FilterOp::Lt => left < right,
@@ -1592,7 +1637,7 @@ fn number_range_might_match(
     value: Option<Number>,
     op: &FilterOp,
 ) -> bool {
-    if *op == FilterOp::Contains {
+    if op.is_text_test() {
         return true;
     }
 
@@ -1662,7 +1707,7 @@ fn string_range_might_match(
     value: &str,
     op: &FilterOp,
 ) -> bool {
-    if *op == FilterOp::Contains {
+    if op.is_text_test() {
         return true;
     }
 
@@ -1689,6 +1734,60 @@ mod tests {
     use arrow_schema::{DataType, Field, Schema};
 
     use super::*;
+
+    #[test]
+    fn starts_with_and_ends_with_test_the_text_ends() {
+        let starts = FilterExpr::parse("city STARTS WITH Bos").unwrap();
+        assert_eq!(
+            starts,
+            FilterExpr::compare("city", FilterOp::StartsWith, "Bos")
+        );
+        assert_eq!(starts.to_string(), "city starts with Bos");
+        let ends = FilterExpr::parse("city ends with 'on' AND id > 1").unwrap();
+        assert_eq!(ends.to_string(), "city ends with on AND id > 1");
+        assert_eq!(FilterExpr::parse(&ends.to_string()).unwrap(), ends);
+        // A value that is a keyword is quoted, so it reads back.
+        let quoted = FilterExpr::compare("city", FilterOp::StartsWith, "with");
+        assert_eq!(quoted.to_string(), "city starts with \"with\"");
+        assert_eq!(FilterExpr::parse(&quoted.to_string()).unwrap(), quoted);
+
+        let batch = RecordBatch::try_from_iter(vec![
+            (
+                "id",
+                Arc::new(Int64Array::from(vec![1, 2, 3, 4])) as arrow_array::ArrayRef,
+            ),
+            (
+                "city",
+                Arc::new(StringArray::from(vec![
+                    Some("Boston"),
+                    Some("boston"),
+                    None,
+                    Some("Lisbon"),
+                ])) as arrow_array::ArrayRef,
+            ),
+        ])
+        .unwrap();
+        assert_eq!(
+            starts.evaluate_batch(&batch).unwrap(),
+            BooleanArray::from(vec![true, false, false, false])
+        );
+        assert_eq!(
+            ends.evaluate_batch(&batch).unwrap(),
+            BooleanArray::from(vec![false, true, false, true])
+        );
+        let schema = batch.schema();
+        assert!(starts.might_match(&schema, &|_| None));
+        assert!(!starts.must_match(&schema, &|_| None));
+        let error = FilterExpr::parse("id starts with 1")
+            .unwrap()
+            .validate_schema(&schema)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("starts with is only supported for text columns"),
+            "{error}"
+        );
+    }
 
     #[test]
     fn any_column_contains_parses_prints_and_matches_every_column() {

@@ -5,6 +5,7 @@
 mod app;
 mod cast;
 mod chart;
+mod column_filter;
 mod compare;
 mod copy;
 mod export;

@@ -25,6 +25,8 @@ pub enum Icon {
     ArrowDown,
     Bookmark,
     Plus,
+    /// A funnel: a filter.
+    Filter,
 }
 
 const ICON_STROKE: f32 = 1.5;
@@ -227,6 +229,15 @@ pub fn icon(ui: &egui::Ui, center: Pos2, glyph: Icon, color: Color32) {
             line(&[(0.0, -5.5), (0.0, 5.5)]);
             line(&[(-5.5, 0.0), (5.5, 0.0)]);
         }
+        Icon::Filter => line(&[
+            (-6.0, -5.0),
+            (6.0, -5.0),
+            (1.5, 0.5),
+            (1.5, 5.5),
+            (-1.5, 4.0),
+            (-1.5, 0.5),
+            (-6.0, -5.0),
+        ]),
         Icon::Bookmark => line(&[
             (-4.5, -6.0),
             (4.5, -6.0),

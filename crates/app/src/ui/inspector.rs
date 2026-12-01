@@ -41,6 +41,7 @@ impl PaviApp {
         let row_view = self.selected_row_view();
         let mut select_field = None;
         let mut start_profile = None;
+        let mut filter_value = None;
         let mut cancel_profile = false;
         let mut profile_all = false;
         let mut import_options = None;
@@ -196,8 +197,10 @@ impl PaviApp {
             if let Some(error) = &self.profile.error {
                 widgets::error(ui, error);
             }
-            if let Some(profile) = &self.profile.result {
-                super::profile::show(ui, profile, super::charts::draw_chart);
+            if let Some(profile) = &self.profile.result
+                && let Some(value) = super::profile::show(ui, profile, super::charts::draw_chart)
+            {
+                filter_value = Some((profile.name.clone(), value));
             }
             if parquet_reader::value::is_nested(&column.data_type) {
                 ui.add_space(Spacing::Sm.px());
@@ -436,6 +439,9 @@ impl PaviApp {
         }
         if cancel_profile {
             self.cancel_profile();
+        }
+        if let Some((column, value)) = filter_value {
+            self.filter_to_value(&column, &value);
         }
         if let Some(column) = start_profile {
             self.run_profile(column);

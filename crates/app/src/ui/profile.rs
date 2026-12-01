@@ -9,11 +9,13 @@ use crate::{
 /// Bins of the distribution chart under a profile.
 const DISTRIBUTION_BINS: usize = 20;
 
+/// Draws the profile; gives the frequent value that was clicked, to filter by.
 pub fn show(
     ui: &mut egui::Ui,
     profile: &ColumnProfile,
     draw_chart: impl FnOnce(&mut egui::Ui, &ChartModel, &ChartConfig) -> egui::Rect,
-) {
+) -> Option<String> {
+    let mut clicked = None;
     let caption = |ui: &mut egui::Ui, text: &str| {
         ui.add_space(Spacing::Sm.px());
         ui.label(
@@ -81,8 +83,22 @@ pub fn show(
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(RichText::new(value.count.to_string()).color(theme::muted()));
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.add(egui::Label::new(&value.value).truncate())
-                            .on_hover_text(&value.value);
+                        if ui
+                            .add(
+                                egui::Label::new(&value.value)
+                                    .truncate()
+                                    .sense(egui::Sense::click()),
+                            )
+                            .on_hover_text(format!(
+                                "{}
+Click to show only the rows with this value",
+                                value.value
+                            ))
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .clicked()
+                        {
+                            clicked = Some(value.value.clone());
+                        }
                     });
                 });
             });
@@ -109,4 +125,5 @@ pub fn show(
             draw_chart(ui, distribution, &config);
         });
     }
+    clicked
 }
