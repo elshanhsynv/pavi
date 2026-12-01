@@ -48,6 +48,8 @@ impl PaviApp {
                 }
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = Spacing::Xs.px();
+                    // GNOME's header bar: roomier buttons, switches and filter box.
+                    ui.spacing_mut().interact_size.y = theme::HEADER_CONTROL_HEIGHT;
                     let (mark, _) =
                         ui.allocate_exact_size(egui::Vec2::splat(MARK_SIZE), egui::Sense::hover());
                     widgets::logo(ui, mark.center(), 1.0);
@@ -381,7 +383,7 @@ impl PaviApp {
             egui::TextEdit::singleline(&mut self.filter_input)
                 .id(egui::Id::new("filter_search"))
                 .desired_width(width)
-                .min_size(egui::vec2(width, theme::CONTROL_HEIGHT))
+                .min_size(egui::vec2(width, theme::HEADER_CONTROL_HEIGHT))
                 .vertical_align(Align::Center)
                 .margin(egui::Margin {
                     left: LEFT,

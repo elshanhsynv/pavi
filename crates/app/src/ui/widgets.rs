@@ -33,6 +33,8 @@ const DIVIDER_SIZE: Vec2 = Vec2::new(9.0, 16.0);
 /// Where a section's chevron and title sit, from the row's left edge.
 const SECTION_CHEVRON_X: f32 = 14.0;
 const SECTION_TITLE_X: f32 = 26.0;
+/// Gap between a segmented switch's track and its raised chosen option.
+const SEGMENT_INSET: f32 = 3.0;
 /// Width of the label in a "label  value" row.
 const DETAIL_LABEL_WIDTH: f32 = 88.0;
 
@@ -244,6 +246,13 @@ pub fn elided(
     ui.fonts(|fonts| fonts.layout_job(job))
 }
 
+/// Height of a tool button or segmented switch here: the usual
+/// `CONTROL_HEIGHT`, or more where the surrounding UI asks for taller
+/// controls through `interact_size` (the header bar).
+fn control_height(ui: &egui::Ui) -> f32 {
+    ui.spacing().interact_size.y.max(theme::CONTROL_HEIGHT)
+}
+
 fn tool(
     ui: &mut egui::Ui,
     glyph: Option<Icon>,
@@ -252,10 +261,11 @@ fn tool(
     has_menu: bool,
 ) -> Response {
     const ICON: f32 = 16.0;
+    let height = control_height(ui);
     let text = (!label.is_empty()).then(|| elided(ui, label, theme::body(), theme::text(), 240.0));
     let icon_only = text.is_none() && !has_menu;
     let padding = if icon_only {
-        (theme::CONTROL_HEIGHT - ICON) / 2.0
+        (height - ICON) / 2.0
     } else {
         Spacing::Md.px()
     };
@@ -274,10 +284,7 @@ fn tool(
     if has_menu {
         width += 14.0;
     }
-    let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(width, theme::CONTROL_HEIGHT),
-        egui::Sense::click(),
-    );
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), selected, label)
     });
@@ -447,11 +454,12 @@ pub fn segmented<T: Copy + PartialEq>(
         .map(|text| text.size().x + Spacing::Lg.px() * 2.0)
         .collect::<Vec<_>>();
     let (rect, _) = ui.allocate_exact_size(
-        egui::vec2(widths.iter().sum(), theme::CONTROL_HEIGHT),
+        egui::vec2(widths.iter().sum(), control_height(ui)),
         egui::Sense::hover(),
     );
+    // GNOME's toggle group: a tinted track, the chosen option raised on it.
     ui.painter()
-        .rect_filled(rect, theme::RADIUS, theme::background());
+        .rect_filled(rect, theme::RADIUS, theme::hover());
     ui.painter().rect_stroke(
         rect,
         theme::RADIUS,
@@ -482,15 +490,16 @@ pub fn segmented<T: Copy + PartialEq>(
             egui::WidgetInfo::selected(egui::WidgetType::RadioButton, *enabled, selected, *label)
         });
         if selected {
-            ui.painter()
-                .rect_filled(segment.shrink(2.0), theme::RADIUS - 1, theme::hover());
+            ui.painter().rect_filled(
+                segment.shrink(SEGMENT_INSET),
+                theme::RADIUS - 2,
+                theme::raised(),
+            );
         }
-        let color = if !*enabled {
-            theme::disabled()
-        } else if selected || response.hovered() {
+        let color = if *enabled {
             theme::text()
         } else {
-            theme::muted()
+            theme::disabled()
         };
         ui.painter().galley_with_override_text_color(
             segment.center() - text.size() / 2.0,
@@ -522,27 +531,15 @@ pub fn window_button(ui: &mut egui::Ui, glyph: Icon, label: &str, danger: bool) 
     );
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
     let hovered = response.hovered();
-    if hovered {
-        ui.painter().rect_filled(
-            rect,
-            0.0,
-            if danger {
-                theme::close_hover()
-            } else {
-                theme::hover()
-            },
-        );
-    }
-    icon(
-        ui,
-        rect.center(),
-        glyph,
-        match (hovered, danger) {
-            (true, true) => theme::on_close_hover(),
-            (true, false) => theme::text(),
-            (false, _) => theme::muted(),
-        },
-    );
+    // GNOME's round window buttons; close turns red under the pointer.
+    let (fill, ink) = match (hovered, danger) {
+        (true, true) => (theme::close_hover(), theme::on_close_hover()),
+        (true, false) => (theme::window_button_hover(), theme::text()),
+        (false, _) => (theme::window_button(), theme::text()),
+    };
+    ui.painter()
+        .circle_filled(rect.center(), theme::WINDOW_BUTTON_CIRCLE / 2.0, fill);
+    icon(ui, rect.center(), glyph, ink);
     response.on_hover_text(label)
 }
 
