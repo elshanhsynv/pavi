@@ -598,7 +598,7 @@ impl Measure {
         }
     }
 
-    fn sql(self) -> &'static str {
+    pub(crate) fn sql(self) -> &'static str {
         match self {
             Self::Count => "COUNT",
             Self::Sum => "SUM",
@@ -653,7 +653,7 @@ impl DateBucket {
     }
 
     /// The `DATE_TRUNC` unit; `None` keeps each value.
-    fn unit(self) -> Option<&'static str> {
+    pub(crate) fn unit(self) -> Option<&'static str> {
         match self {
             Self::Day => Some("day"),
             Self::Week => Some("week"),
@@ -781,7 +781,7 @@ impl SummaryConfig {
 }
 
 /// A name as a SQL identifier.
-fn quoted(name: &str) -> String {
+pub(crate) fn quoted(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 

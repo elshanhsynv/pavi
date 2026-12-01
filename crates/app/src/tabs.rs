@@ -47,6 +47,7 @@ pub(super) struct TabState {
     chart: ChartState,
     profile: ProfileState,
     column_filter: Option<crate::column_filter::ColumnFilter>,
+    summarize: crate::summarize::SummarizeState,
     running_sql: Option<RunningSql>,
     show_safe_full_selection: bool,
     show_nested_selection: bool,
@@ -91,6 +92,7 @@ impl TabState {
             },
             profile: ProfileState::default(),
             column_filter: None,
+            summarize: crate::summarize::SummarizeState::default(),
             running_sql: None,
             show_safe_full_selection: false,
             show_nested_selection: false,
@@ -221,6 +223,7 @@ impl PaviApp {
         swap(&mut self.chart, &mut tab.chart);
         swap(&mut self.profile, &mut tab.profile);
         swap(&mut self.column_filter, &mut tab.column_filter);
+        swap(&mut self.summarize, &mut tab.summarize);
         swap(&mut self.running_sql, &mut tab.running_sql);
         swap(
             &mut self.show_safe_full_selection,

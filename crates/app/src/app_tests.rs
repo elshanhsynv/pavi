@@ -4197,3 +4197,97 @@ fn profile_values_add_to_the_filter() {
     assert_eq!(app.filter_input, "id < 10 AND name == beta");
     assert_eq!(app.filtered.as_ref().unwrap().total(), Some(5));
 }
+
+fn summarize_until_shown(app: &mut PaviApp) {
+    app.run_summarize();
+    for _ in 0..2_000 {
+        app.poll_summarize();
+        if app.summarize.finding.is_none() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(app.summarize.error, None);
+    poll_until_idle(app);
+    assert_eq!(app.sql_error, None, "{}", app.sql_input);
+}
+
+fn grid_rows(app: &PaviApp) -> Vec<String> {
+    (0..app.grid.rows)
+        .map(|row| {
+            (0..app.grid.columns)
+                .map(|column| app.filtered_cell_text(row, column).unwrap_or_default())
+                .collect::<Vec<_>>()
+                .join(",")
+        })
+        .collect()
+}
+
+#[test]
+fn summarize_groups_rows_and_spreads_values_across() {
+    let (_directory, source, path) = sales();
+    let mut app = make_app(source, path);
+    app.header_action = Some(HeaderAction::Summarize("region".to_owned()));
+    app.apply_header_action(&egui::Context::default());
+    assert!(app.summarize.visible);
+    app.summarize.config.measures = vec![(Measure::Sum, "amount".to_owned())];
+    summarize_until_shown(&mut app);
+    assert!(!app.summarize.visible);
+    assert_eq!(app.workspace, Workspace::Sql);
+    assert!(app.sql_input.starts_with("SELECT \"region\" AS \"region\""));
+    let rows = grid_rows(&app);
+    assert_eq!(rows.len(), 25);
+    assert_eq!(rows[1], "r23,242");
+
+    // Months down, regions across: the 20 largest, Other and a Total.
+    app.summarize.config = crate::summarize::SummarizeConfig {
+        rows: vec![crate::summarize::Grouping::new("day")],
+        columns: Some(crate::summarize::Grouping::new("region")),
+        measures: vec![(Measure::Count, String::new())],
+        total: true,
+    };
+    summarize_until_shown(&mut app);
+    assert_eq!(app.grid.columns, 23, "{}", app.sql_input);
+    let rows = grid_rows(&app);
+    assert_eq!(rows.len(), 4);
+    assert!(rows[0].starts_with("2024-01-01,"), "{}", rows[0]);
+    assert!(rows[0].ends_with(",31"), "{}", rows[0]);
+    assert!(rows[3].ends_with(",9"), "{}", rows[3]);
+}
+
+#[test]
+fn summarize_follows_the_grid_filter_when_sql_can_say_it() {
+    let (_directory, source, path) = sales();
+    let mut app = make_app(source, path);
+    app.filter_input = "amount >= 50".to_owned();
+    app.apply_filter();
+    poll_until_idle(&mut app);
+    app.open_summarize(Some("region".to_owned()));
+    summarize_until_shown(&mut app);
+    assert!(
+        app.sql_input.contains("WHERE \"amount\" >= '50'"),
+        "{}",
+        app.sql_input
+    );
+    let counted = grid_rows(&app)
+        .iter()
+        .map(|row| row.rsplit(',').next().unwrap().parse::<u64>().unwrap())
+        .sum::<u64>();
+    assert_eq!(counted, 50);
+
+    // `* contains` has no SQL form: every row is summarized.
+    app.workspace = Workspace::Grid;
+    app.filter_input = "* contains r0".to_owned();
+    app.apply_filter();
+    poll_until_idle(&mut app);
+    summarize_until_shown(&mut app);
+    assert!(!app.sql_input.contains("WHERE"), "{}", app.sql_input);
+
+    // Mistakes are explained in the dialog.
+    app.summarize.config.rows = vec![crate::summarize::Grouping::new("nowhere")];
+    app.run_summarize();
+    assert_eq!(
+        app.summarize.error.as_deref(),
+        Some("this file has no column nowhere")
+    );
+}

@@ -376,7 +376,7 @@ impl PaviApp {
                                     .unwrap_or_default()
                             ),
                             Some(fraction) if preparing => format!(
-                                "{} query running… joining tables, {} done",
+                                "{} query running… preparing rows, {} done",
                                 kind.label(),
                                 super::status::percent(fraction)
                             ),
@@ -1135,6 +1135,13 @@ impl PaviApp {
                         .clicked()
                 {
                     chosen = Some(HeaderAction::Filter(source));
+                }
+                if header.filterable
+                    && widgets::menu_item(ui, "Summarize by this column", "")
+                        .on_hover_text("Count rows or add up values for each of its values")
+                        .clicked()
+                {
+                    chosen = Some(HeaderAction::Summarize(header.name.clone()));
                 }
                 if widgets::menu_item(ui, "Profile column", "").clicked() {
                     chosen = Some(HeaderAction::Profile(source));
