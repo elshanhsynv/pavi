@@ -40,110 +40,112 @@ impl PaviApp {
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing = Spacing::Md.vec(Spacing::Sm);
                 let histogram = self.chart.config.kind == ChartKind::Histogram;
-                field(ui, "Source", |ui| {
-                    if let Some(source) = widgets::segmented(
-                        ui,
-                        self.chart.source,
-                        &[
-                            (ChartSource::Sql, ChartSource::Sql.label(), true),
-                            (
-                                ChartSource::CurrentResult,
-                                ChartSource::CurrentResult.label(),
-                                true,
-                            ),
-                        ],
-                    ) {
-                        self.chart.source = source;
-                    }
-                    if self.chart.source == ChartSource::CurrentResult {
-                        caption(ui, "Charts only the rows loaded in the grid.");
-                    }
-                });
-                if self.chart.source == ChartSource::Sql {
-                    ui.add(
-                        egui::TextEdit::multiline(&mut self.chart.sql_input)
-                            .code_editor()
-                            .desired_rows(3)
-                            .desired_width(f32::INFINITY)
-                            .margin(Spacing::Md.margin())
-                            .hint_text("SELECT x, y FROM dataset WHERE …"),
-                    );
-                }
-                field(ui, "Type", |ui| {
-                    let kinds = ChartKind::ALL.map(|kind| (kind, kind.label(), true));
-                    if let Some(kind) = widgets::segmented(ui, self.chart.config.kind, &kinds) {
-                        self.chart.config.kind = kind;
-                    }
-                });
-                column_field(
-                    ui,
-                    if histogram { "Values" } else { "X column" },
-                    "chart_x",
-                    &mut self.chart.config.x_column,
-                    &names,
-                );
-                if !histogram {
-                    // One Y column per series, each with its colour.
-                    let count = self.chart.config.y_columns.len();
-                    let mut remove = None;
-                    for index in 0..count {
-                        let label = if count == 1 {
-                            "Y column".to_owned()
-                        } else {
-                            format!("Series {}", index + 1)
-                        };
-                        let salt = format!("chart_y_{index}");
-                        let removed = series_field(
+                widgets::card(ui, |ui| {
+                    field(ui, "Source", |ui| {
+                        if let Some(source) = widgets::segmented(
                             ui,
-                            &label,
-                            &salt,
-                            &mut self.chart.config.y_columns[index],
-                            &names,
-                            index,
-                            count > 1,
+                            self.chart.source,
+                            &[
+                                (ChartSource::Sql, ChartSource::Sql.label(), true),
+                                (
+                                    ChartSource::CurrentResult,
+                                    ChartSource::CurrentResult.label(),
+                                    true,
+                                ),
+                            ],
+                        ) {
+                            self.chart.source = source;
+                        }
+                        if self.chart.source == ChartSource::CurrentResult {
+                            caption(ui, "Charts only the rows loaded in the grid.");
+                        }
+                    });
+                    if self.chart.source == ChartSource::Sql {
+                        ui.add(
+                            egui::TextEdit::multiline(&mut self.chart.sql_input)
+                                .code_editor()
+                                .desired_rows(3)
+                                .desired_width(f32::INFINITY)
+                                .margin(Spacing::Md.margin())
+                                .hint_text("SELECT x, y FROM dataset WHERE …"),
                         );
-                        if removed {
-                            remove = Some(index);
+                    }
+                    field(ui, "Type", |ui| {
+                        let kinds = ChartKind::ALL.map(|kind| (kind, kind.label(), true));
+                        if let Some(kind) = widgets::segmented(ui, self.chart.config.kind, &kinds) {
+                            self.chart.config.kind = kind;
+                        }
+                    });
+                    column_field(
+                        ui,
+                        if histogram { "Values" } else { "X column" },
+                        "chart_x",
+                        &mut self.chart.config.x_column,
+                        &names,
+                    );
+                    if !histogram {
+                        // One Y column per series, each with its colour.
+                        let count = self.chart.config.y_columns.len();
+                        let mut remove = None;
+                        for index in 0..count {
+                            let label = if count == 1 {
+                                "Y column".to_owned()
+                            } else {
+                                format!("Series {}", index + 1)
+                            };
+                            let salt = format!("chart_y_{index}");
+                            let removed = series_field(
+                                ui,
+                                &label,
+                                &salt,
+                                &mut self.chart.config.y_columns[index],
+                                &names,
+                                index,
+                                count > 1,
+                            );
+                            if removed {
+                                remove = Some(index);
+                            }
+                        }
+                        if let Some(index) = remove {
+                            self.chart.config.y_columns.remove(index);
+                        }
+                        if self.chart.config.y_columns.len() < MAX_SERIES {
+                            field(ui, "", |ui| {
+                                if widgets::tool_button(ui, Some(Icon::Plus), "Add series", false)
+                                    .on_hover_text(format!(
+                                        "Draw another Y column (up to {MAX_SERIES})"
+                                    ))
+                                    .clicked()
+                                {
+                                    self.chart.config.y_columns.push(String::new());
+                                }
+                            });
                         }
                     }
-                    if let Some(index) = remove {
-                        self.chart.config.y_columns.remove(index);
-                    }
-                    if self.chart.config.y_columns.len() < MAX_SERIES {
-                        field(ui, "", |ui| {
-                            if widgets::tool_button(ui, Some(Icon::Plus), "Add series", false)
-                                .on_hover_text(format!(
-                                    "Draw another Y column (up to {MAX_SERIES})"
-                                ))
-                                .clicked()
-                            {
-                                self.chart.config.y_columns.push(String::new());
-                            }
-                        });
-                    }
-                }
-                field(ui, "Title", |ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.chart.config.title)
-                            .desired_width(COLUMN_BOX_WIDTH)
-                            .hint_text("Optional"),
-                    );
-                });
-                field(ui, "Limits", |ui| {
-                    ui.add(
-                        egui::DragValue::new(&mut self.chart.config.point_limit)
-                            .range(2..=MAX_INPUT_ROWS)
-                            .speed(10)
-                            .suffix(" points"),
-                    )
-                    .on_hover_text("Most points the chart draws; more are thinned out");
-                    if histogram {
+                    field(ui, "Title", |ui| {
                         ui.add(
-                            egui::DragValue::new(&mut self.chart.config.bins)
-                                .range(1..=100)
-                                .suffix(" bins"),
+                            egui::TextEdit::singleline(&mut self.chart.config.title)
+                                .desired_width(COLUMN_BOX_WIDTH)
+                                .hint_text("Optional"),
                         );
-                    }
+                    });
+                    field(ui, "Limits", |ui| {
+                        ui.add(
+                            egui::DragValue::new(&mut self.chart.config.point_limit)
+                                .range(2..=MAX_INPUT_ROWS)
+                                .speed(10)
+                                .suffix(" points"),
+                        )
+                        .on_hover_text("Most points the chart draws; more are thinned out");
+                        if histogram {
+                            ui.add(
+                                egui::DragValue::new(&mut self.chart.config.bins)
+                                    .range(1..=100)
+                                    .suffix(" bins"),
+                            );
+                        }
+                    });
                 });
                 ui.add_space(Spacing::Xs.px());
                 ui.horizontal(|ui| {

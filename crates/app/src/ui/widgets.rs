@@ -46,6 +46,12 @@ const CARD_PADDING: egui::Margin = egui::Margin {
     top: 6,
     bottom: 8,
 };
+/// A switch's track, its corner radius (half its height), the gap between
+/// the track and the knob, and the widest its label gets before "…".
+const SWITCH_SIZE: Vec2 = Vec2::new(36.0, 20.0);
+const SWITCH_RADIUS: u8 = 10;
+const SWITCH_KNOB_INSET: f32 = 2.5;
+const SWITCH_LABEL_WIDTH: f32 = 320.0;
 /// Width of the label in a "label  value" row.
 const DETAIL_LABEL_WIDTH: f32 = 88.0;
 
@@ -654,17 +660,99 @@ pub fn section(
                 top: 0,
                 bottom: CARD_GAP,
             })
-            .fill(theme::card())
-            .stroke(Stroke::new(1.0_f32, theme::border()))
-            .corner_radius(theme::WINDOW_RADIUS)
-            .inner_margin(CARD_PADDING)
             .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.spacing_mut().item_spacing = Spacing::Sm.vec(Spacing::Xs);
-                ui.spacing_mut().interact_size.y = theme::DETAIL_ROW_HEIGHT;
-                body(ui);
+                card(ui, |ui| {
+                    ui.spacing_mut().item_spacing = Spacing::Sm.vec(Spacing::Xs);
+                    ui.spacing_mut().interact_size.y = theme::DETAIL_ROW_HEIGHT;
+                    body(ui);
+                });
             });
     }
+}
+
+/// A rounded card, as GNOME's boxed lists: `card()` fill, a 1 px `border()`,
+/// `WINDOW_RADIUS` corners, as wide as the space it is in. Inspector
+/// sections and the settings in dialogs sit on these.
+pub fn card<R>(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    egui::Frame::new()
+        .fill(theme::card())
+        .stroke(Stroke::new(1.0_f32, theme::border()))
+        .corner_radius(theme::WINDOW_RADIUS)
+        .inner_margin(CARD_PADDING)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            body(ui)
+        })
+        .inner
+}
+
+/// An on/off switch with its label, as GNOME draws one: a pill track
+/// (`input_border` when off, `switch_on` when on) and a round `on_accent`
+/// knob that slides across. Use it for a setting that is on or off; use a
+/// checkbox for picking items from a list.
+pub fn switch(ui: &mut egui::Ui, on: &mut bool, label: &str) -> Response {
+    let enabled = ui.is_enabled();
+    let text = elided(
+        ui,
+        label,
+        theme::body(),
+        if enabled {
+            theme::text()
+        } else {
+            theme::disabled()
+        },
+        SWITCH_LABEL_WIDTH,
+    );
+    let size = egui::vec2(
+        SWITCH_SIZE.x + Spacing::Md.px() + text.size().x,
+        SWITCH_SIZE.y.max(text.size().y),
+    );
+    let (rect, mut response) = ui.allocate_exact_size(size, egui::Sense::click());
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, enabled, *on, label)
+    });
+    let track = egui::Rect::from_min_size(
+        egui::pos2(rect.left(), rect.center().y - SWITCH_SIZE.y / 2.0),
+        SWITCH_SIZE,
+    );
+    let how_on = ui.ctx().animate_bool_responsive(response.id, *on);
+    let fill = if !enabled {
+        theme::disabled()
+    } else if *on {
+        theme::switch_on()
+    } else {
+        theme::input_border()
+    };
+    let painter = ui.painter();
+    painter.rect_filled(track, SWITCH_RADIUS, fill);
+    let left = track.left() + SWITCH_SIZE.y / 2.0;
+    let right = track.right() - SWITCH_SIZE.y / 2.0;
+    painter.circle_filled(
+        egui::pos2(egui::lerp(left..=right, how_on), track.center().y),
+        SWITCH_SIZE.y / 2.0 - SWITCH_KNOB_INSET,
+        theme::on_accent(),
+    );
+    if response.has_focus() {
+        painter.rect_stroke(
+            track.expand(2.0),
+            SWITCH_RADIUS + 2,
+            Stroke::new(1.0_f32, theme::accent()),
+            egui::StrokeKind::Outside,
+        );
+    }
+    painter.galley(
+        egui::pos2(
+            track.right() + Spacing::Md.px(),
+            rect.center().y - text.size().y / 2.0,
+        ),
+        text,
+        theme::text(),
+    );
+    response
 }
 
 /// A "label  value" row. Long values are cut and shown in full on hover.

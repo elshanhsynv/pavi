@@ -1148,7 +1148,7 @@ impl PaviApp {
                     });
                     ui.horizontal(|ui| {
                         ui.add_space(Spacing::Sm.px());
-                        ui.checkbox(&mut format.thousands, "1,000 separators");
+                        widgets::switch(ui, &mut format.thousands, "1,000 separators");
                     });
                     if format != current {
                         chosen = Some(HeaderAction::NumberFormat(source, format));
