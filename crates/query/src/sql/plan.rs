@@ -13,7 +13,8 @@ struct Relation {
 }
 
 enum RelationSource {
-    Table(Arc<ParquetSource>),
+    /// A table, and the filter it is read through ([`Tables::filtered`]).
+    Table(Arc<ParquetSource>, Option<FilterExpr>),
     Query(LogicalPlan),
 }
 
@@ -25,7 +26,7 @@ impl Relation {
                 (
                     relation.alias.clone().unwrap_or_else(|| name.clone()),
                     source.schema(),
-                    RelationSource::Table(source),
+                    RelationSource::Table(source, tables.filter(name)),
                 )
             }
             SqlTable::Subquery(query) => {
@@ -58,8 +59,9 @@ impl Relation {
 
     fn prep(&self, columns: Vec<usize>) -> Prep {
         match &self.source {
-            RelationSource::Table(source) => Prep::Table {
+            RelationSource::Table(source, filter) => Prep::Table {
                 source: Arc::clone(source),
+                filter: filter.clone(),
                 columns,
             },
             RelationSource::Query(plan) => Prep::Query {
@@ -453,11 +455,16 @@ impl SqlAst {
             }
             resolve_column(&source, &column.name)
         };
-        let filter = self
+        let predicate = self
             .predicate
             .as_ref()
-            .map(|predicate| predicate.to_filter(&source, &resolve).map(Filter::new))
+            .map(|predicate| predicate.to_filter(&source, &resolve))
             .transpose()?;
+        let filter = match (tables.filter(name), predicate) {
+            (Some(table), Some(predicate)) => Some(table.and(predicate)),
+            (table, predicate) => table.or(predicate),
+        }
+        .map(Filter::new);
         self.shape(
             LogicalPlan::scan(Arc::clone(&source)),
             filter,

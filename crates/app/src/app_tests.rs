@@ -2075,6 +2075,7 @@ fn charts_execute_sql_through_the_existing_runtime_and_reduce_results() {
         bins: 4,
         title: "IDs".to_string(),
     };
+    app.chart.source = ChartSource::Sql;
     app.chart.sql_input = "SELECT id FROM dataset".to_string();
 
     app.run_chart();
@@ -2106,6 +2107,7 @@ fn charts_support_bar_scatter_and_histogram_query_results() {
             bins: 4,
             title: String::new(),
         };
+        app.chart.source = ChartSource::Sql;
         app.chart.sql_input = sql.to_string();
         app.run_chart();
         poll_chart_until_done(&mut app);
@@ -2165,6 +2167,7 @@ fn chart_replacement_cancellation_and_stale_results_are_safe() {
         bins: 2,
         title: String::new(),
     };
+    app.chart.source = ChartSource::Sql;
     app.chart.sql_input = "SELECT id FROM dataset".to_string();
     app.run_chart();
     let cancellation = app
@@ -2174,11 +2177,15 @@ fn chart_replacement_cancellation_and_stale_results_are_safe() {
         .and_then(QueryExecution::cancellation_token)
         .unwrap();
 
+    app.chart.source = ChartSource::Sql;
+
     app.chart.sql_input = "SELECT id FROM dataset WHERE id = 1".to_string();
     app.run_chart();
     assert!(cancellation.is_cancelled());
     poll_chart_until_done(&mut app);
     assert_eq!(app.chart.model.as_ref().unwrap().input_rows, 1);
+
+    app.chart.source = ChartSource::Sql;
 
     app.chart.sql_input = "SELECT id FROM dataset".to_string();
     app.run_chart();
@@ -2200,6 +2207,7 @@ fn chart_surfaces_runtime_read_failures() {
         bins: 2,
         title: String::new(),
     };
+    app.chart.source = ChartSource::Sql;
     std::fs::remove_file(path).unwrap();
     app.run_chart();
     poll_chart_until_done(&mut app);
@@ -2226,6 +2234,7 @@ fn chart_sampling_stops_at_the_configured_bounded_input_window() {
         bins: 2,
         title: String::new(),
     };
+    app.chart.source = ChartSource::Sql;
     app.chart.sql_input = "SELECT id FROM dataset".to_string();
     app.run_chart();
     poll_chart_until_done(&mut app);
@@ -3903,6 +3912,173 @@ fn runs_sql_with_window_functions() {
             .is_some_and(|error| error.contains("work only in the SELECT list")),
         "{:?}",
         app.sql_error
+    );
+}
+
+/// 100 sales: `day` from 2024-01-01 on, `region` r00…r23 with every 25th
+/// empty, and `amount` the row number.
+fn sales() -> (TempDir, Arc<ParquetSource>, PathBuf) {
+    let directory = TempDir::new().unwrap();
+    let path = directory.path().join("sales.parquet");
+    let schema = Arc::new(Schema::new(vec![
+        Field::new("day", DataType::Date32, false),
+        Field::new("region", DataType::Utf8, true),
+        Field::new("amount", DataType::Float64, false),
+    ]));
+    let first_day = 19_723; // 2024-01-01
+    let batch = arrow_array::RecordBatch::try_new(
+        Arc::clone(&schema),
+        vec![
+            Arc::new(arrow_array::Date32Array::from_iter_values(
+                (0..100).map(|row| first_day + row),
+            )),
+            Arc::new(StringArray::from_iter((0..100).map(|row| {
+                (row % 25 != 24).then(|| format!("r{:02}", row % 25))
+            }))),
+            Arc::new(arrow_array::Float64Array::from_iter_values(
+                (0..100).map(f64::from),
+            )),
+        ],
+    )
+    .unwrap();
+    let mut writer = ArrowWriter::try_new(File::create(&path).unwrap(), schema, None).unwrap();
+    writer.write(&batch).unwrap();
+    writer.close().unwrap();
+    let source = Arc::new(ParquetSource::open(&path).unwrap());
+    (directory, source, path)
+}
+
+fn bars(model: &ChartModel) -> (Vec<String>, Vec<Option<f64>>) {
+    match &model.values {
+        ChartValues::Bars { labels, series } => (labels.clone(), series[0].1.clone()),
+        other => panic!("expected bars, got {other:?}"),
+    }
+}
+
+#[test]
+fn summary_charts_add_up_every_row_by_group() {
+    let (_directory, source, path) = sales();
+    let mut app = make_app(source, path);
+    assert_eq!(app.chart.source, ChartSource::Summary);
+    // The largest five regions by total, the empty region among them, and the rest as Other.
+    app.chart.summary = SummaryConfig {
+        group_by: "region".to_owned(),
+        measures: vec![(Measure::Sum, "amount".to_owned())],
+        top: 5,
+        ..SummaryConfig::default()
+    };
+    app.run_chart();
+    poll_chart_until_done(&mut app);
+    assert_eq!(app.chart.error, None);
+    let model = app.chart.model.as_ref().unwrap();
+    assert_eq!(
+        bars(model),
+        (
+            ["(empty)", "r23", "r22", "r21", "r20", "Other"]
+                .map(str::to_owned)
+                .to_vec(),
+            [246.0, 242.0, 238.0, 234.0, 230.0, 3760.0]
+                .map(Some)
+                .to_vec()
+        )
+    );
+    assert_eq!(
+        app.chart.status,
+        "Bar chart: the largest 5 of 25 groups, the rest as Other, from 100 rows"
+    );
+    assert_eq!(
+        app.chart.drawn.as_ref().unwrap().title,
+        "Sum of amount by region"
+    );
+
+    // An average doesn't add up: the rest are left out.
+    app.chart.summary.measures = vec![(Measure::Average, "amount".to_owned())];
+    app.run_chart();
+    poll_chart_until_done(&mut app);
+    let (labels, values) = bars(app.chart.model.as_ref().unwrap());
+    assert_eq!(labels.len(), 5);
+    assert_eq!(values[0], Some(61.5));
+    assert!(!app.chart.status.contains("Other"));
+
+    // A line of rows per month, in date order.
+    app.chart.config.kind = ChartKind::Line;
+    app.chart.summary = SummaryConfig {
+        group_by: "day".to_owned(),
+        ..SummaryConfig::default()
+    };
+    app.run_chart();
+    poll_chart_until_done(&mut app);
+    assert_eq!(app.chart.error, None);
+    let ChartValues::Points(series) = &app.chart.model.as_ref().unwrap().values else {
+        panic!("expected points");
+    };
+    assert_eq!(series[0].name, "Rows");
+    assert_eq!(
+        series[0]
+            .points
+            .iter()
+            .map(|point| point.y)
+            .collect::<Vec<_>>(),
+        [31.0, 29.0, 31.0, 9.0]
+    );
+
+    // Bars of months are labelled by date.
+    app.chart.config.kind = ChartKind::Bar;
+    app.run_chart();
+    poll_chart_until_done(&mut app);
+    let (labels, _) = bars(app.chart.model.as_ref().unwrap());
+    assert_eq!(
+        labels,
+        ["2024-01-01", "2024-02-01", "2024-03-01", "2024-04-01"]
+    );
+}
+
+#[test]
+fn summary_charts_follow_the_grid_filter_and_explain_mistakes() {
+    let (_directory, source, path) = sales();
+    let mut app = make_app(source, path);
+    app.filter_input = "amount >= 50".to_owned();
+    app.apply_filter();
+    poll_until_idle(&mut app);
+    app.chart.summary.group_by = "region".to_owned();
+    app.run_chart();
+    poll_chart_until_done(&mut app);
+    assert_eq!(app.chart.error, None);
+    let (_, counts) = bars(app.chart.model.as_ref().unwrap());
+    assert_eq!(counts.iter().flatten().sum::<f64>(), 50.0);
+    assert!(
+        app.chart
+            .status
+            .ends_with("from 50 rows that pass the filter"),
+        "{}",
+        app.chart.status
+    );
+
+    for (kind, group, message) in [
+        (ChartKind::Bar, "", "choose a column to group by"),
+        (ChartKind::Bar, "nowhere", "this file has no column nowhere"),
+        (ChartKind::Line, "region", "a line needs dates or numbers"),
+    ] {
+        app.chart.config.kind = kind;
+        app.chart.summary.group_by = group.to_owned();
+        app.run_chart();
+        let error = app.chart.error.clone().unwrap_or_default();
+        assert!(error.contains(message), "{group}: {error}");
+    }
+}
+
+#[test]
+fn summary_charts_explain_too_many_groups() {
+    let (_directory, source, path) = source(10_001);
+    let mut app = make_app(source, path);
+    app.chart.config.kind = ChartKind::Bar;
+    app.chart.summary.group_by = "id".to_owned();
+    app.run_chart();
+    poll_chart_until_done(&mut app);
+    let error = app.chart.error.clone().unwrap_or_default();
+    assert!(
+        error.starts_with("id has too many different values to chart (10000 groups)"),
+        "{error}"
     );
 }
 

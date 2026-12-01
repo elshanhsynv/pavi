@@ -37,6 +37,9 @@ pub(crate) use parse::parse_column;
 #[derive(Clone, Default)]
 pub struct Tables {
     entries: Vec<(String, Arc<ParquetSource>)>,
+    /// Filters a table is read through, by table name: the grid's filter,
+    /// for a chart that summarizes what the tab shows.
+    filters: Vec<(String, FilterExpr)>,
 }
 
 impl Tables {
@@ -44,7 +47,26 @@ impl Tables {
     pub fn new(dataset: Arc<ParquetSource>) -> Self {
         Self {
             entries: vec![("dataset".to_owned(), dataset)],
+            filters: Vec::new(),
         }
+    }
+
+    /// Reads table `name` only through `filter`, as if its other rows were
+    /// not there. `filter` must name the table's own columns.
+    pub fn filtered(mut self, name: impl Into<String>, filter: FilterExpr) -> Self {
+        let name = name.into();
+        self.filters
+            .retain(|(existing, _)| !existing.eq_ignore_ascii_case(&name));
+        self.filters.push((name, filter));
+        self
+    }
+
+    /// The filter table `name` is read through, if any.
+    fn filter(&self, name: &str) -> Option<FilterExpr> {
+        self.filters
+            .iter()
+            .find(|(table, _)| table.eq_ignore_ascii_case(name))
+            .map(|(_, filter)| filter.clone())
     }
 
     /// Adds a table; a name already present is ignored.
