@@ -863,6 +863,35 @@ fn tail(text: &str, max_chars: usize) -> String {
 /// Strips along the window edges and corners that resize the window. PAVI draws
 /// its own title bar, so the window has no border of its own to drag (except
 /// on macOS, which keeps the system's; see `native_window_frame`).
+/// A 1 px line around the window where PAVI draws its own frame, as GNOME's
+/// windows have: drawn above everything else, left out when the window is
+/// maximized or full screen and on macOS, where the system frame stays.
+pub(in crate::app) fn window_edge(ctx: &egui::Context) {
+    if native_window_frame() {
+        return;
+    }
+    let (maximized, fullscreen) = ctx.input(|input| {
+        let viewport = input.viewport();
+        (
+            viewport.maximized.unwrap_or(false),
+            viewport.fullscreen.unwrap_or(false),
+        )
+    });
+    if maximized || fullscreen {
+        return;
+    }
+    ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::new("window_edge"),
+    ))
+    .rect_stroke(
+        ctx.screen_rect(),
+        0.0,
+        egui::Stroke::new(1.0_f32, theme::window_edge()),
+        egui::StrokeKind::Inside,
+    );
+}
+
 pub(in crate::app) fn window_resize_handles(ctx: &egui::Context) {
     use egui::{CursorIcon, ResizeDirection};
     if native_window_frame() {

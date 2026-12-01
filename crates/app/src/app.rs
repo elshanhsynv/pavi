@@ -2903,6 +2903,7 @@ impl eframe::App for PaviApp {
         let next_check = self.poll_file_watch(Instant::now());
         self.show_top_bar(ctx);
         ui::toolbar::window_resize_handles(ctx);
+        ui::toolbar::window_edge(ctx);
         self.show_chart_window(ctx);
         self.show_file_profile_window(ctx);
         self.show_compare_window(ctx);

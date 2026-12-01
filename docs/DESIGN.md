@@ -28,6 +28,7 @@ Each token is a field of `Palette` (`theme::DARK`, `theme::LIGHT`), read in UI c
 | `raised()` | The chosen option of a `segmented` switch, raised on its `hover()` track |
 | `window_button()`, `window_button_hover()` | The round window buttons' circles, at rest and under the pointer |
 | `border()` | Panel, popup and window outlines, dividers |
+| `window_edge()` | The 1 px line around PAVI's own window (`toolbar::window_edge`): a defined edge against any desktop, as GNOME's windows have. Not drawn when the window is maximized or full screen, or on macOS (system frame). At least 1.5:1 on `panel()` and `background()` |
 | `input_border()` | Outlines of things to type into or click: text fields, buttons, checkboxes, dropdowns, `segmented` (egui's resting and open widget stroke). At least 3:1 on every surface |
 | `grid_line()` | Lines between grid cells |
 | `text()` | Primary text |
@@ -55,7 +56,7 @@ Each token is a field of `Palette` (`theme::DARK`, `theme::LIGHT`), read in UI c
 - The row-number gutter is as wide as the last row number needs (44 px minimum). Numeric columns are right-aligned so digits line up.
 - The Inspector opens 280 px wide and can be dragged between 240 and 460 px.
 - Column widths are 72–480 px (`MIN_COLUMN_WIDTH`, `MAX_COLUMN_WIDTH`) and start at 120 px (`INITIAL_COLUMN_WIDTH`), room for a name like DEP_DELAY and its type label in Inter. `ColumnLayout` holds them: dragging a column edge in the grid, the Columns menu, Fit width and Reset all set its width, and the grid draws what it holds (`column_table_id`).
-- Window: 1448×900 default, 900×600 minimum, no OS decorations (the top bar is the drag area and draws minimize, maximize and close). Strips `RESIZE_BORDER` (5 px) wide along the edges and corners resize the window (`window_resize_handles`), except when it is maximized. On macOS the window keeps the system title bar and border instead, and PAVI's window buttons and resize strips are left out (`native_window_frame`): winit can't start a resize there.
+- Window: 1448×900 default, 900×600 minimum, no OS decorations (the top bar is the drag area and draws minimize, maximize and close; a 1 px `window_edge()` line marks the window's edge while it isn't maximized or full screen). Strips `RESIZE_BORDER` (5 px) wide along the edges and corners resize the window (`window_resize_handles`), except when it is maximized. On macOS the window keeps the system title bar and border instead, and PAVI's window buttons and resize strips are left out (`native_window_frame`): winit can't start a resize there.
 
 ## Typography
 
