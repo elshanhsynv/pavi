@@ -7,6 +7,8 @@ matches the tag as the GitHub Release notes, so write entries for users.
 
 ## [Unreleased]
 
+## [0.9.5] - 2026-12-01
+
 ### Added
 - A column added with a formula can use the columns added before it, while their result is shown.
 - Applying a saved view names it in the status bar while its rows are read.
@@ -291,7 +293,8 @@ First tracked version.
 - Updated zstd to fix advisories reachable from crafted Parquet files; dependency checks with `cargo deny`.
 - Worker threads survive decoder panics; inputs are fuzzed.
 
-[Unreleased]: https://github.com/elshanhsynv/pavi/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/elshanhsynv/pavi/compare/v0.9.5...HEAD
+[0.9.5]: https://github.com/elshanhsynv/pavi/compare/v0.9.0...v0.9.5
 [0.9.0]: https://github.com/elshanhsynv/pavi/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/elshanhsynv/pavi/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/elshanhsynv/pavi/compare/v0.7.1...v0.8.0

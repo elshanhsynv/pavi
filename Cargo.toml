@@ -12,7 +12,7 @@ members = [
 
 [workspace.package]
 # One version for the whole app; release tags are v<version> (docs/RELEASING.md).
-version = "0.9.0"
+version = "0.9.5"
 edition = "2024"
 # The pinned toolchain (rust-toolchain.toml); the only version PAVI is built and tested with.
 rust-version = "1.99"
