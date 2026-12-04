@@ -28,7 +28,7 @@ Download the archive for your system from the [latest release](https://github.co
 - Scroll to any row of very large files, with a scrollbar for the whole file.
 - Column resizing, pinning, hiding and reordering; cell and range selection with totals (sum, average, count, min, max) in the status bar; a row view and a tree for nested values in the Inspector.
 - Find in the loaded rows, then across the whole file in the background.
-- Dark and light themes (or follow the system) and a choice of accent colour.
+- Dark and light themes (or follow the system), four styles (GNOME, Sepia, Ocean and High contrast) and a choice of accent colour.
 
 **Filter, sort and shape**
 - Filters with `AND` / `OR`, `IN`, `BETWEEN`, `LIKE`, `starts with`, `ends with`, `IS NULL` and `* contains` (any column). Build them by clicking: tick values, give a range or a period such as "Last 30 days", then remove parts as chips.

@@ -2738,7 +2738,7 @@ fn profiles_every_column_and_compares_two_tabs() {
 
 #[test]
 fn applies_and_saves_the_theme_choice() {
-    use crate::session::{Accent, ThemeChoice};
+    use crate::session::{Accent, Preset, ThemeChoice};
 
     let directory = TempDir::new().unwrap();
     let store = SessionStore::new(directory.path().join("session.json"));
@@ -2767,24 +2767,52 @@ fn applies_and_saves_the_theme_choice() {
         store.load().preferences.accent,
     );
     app.set_accent(Accent::Blue);
+    app.set_preset(Preset::Sepia);
+    app.apply_theme_choice(&context);
+    let sepia = (
+        app.light_applied,
+        ui::theme::background(),
+        context.style().visuals.extreme_bg_color,
+        store.load().preferences.preset,
+    );
+    app.set_preset(Preset::Gnome);
     app.apply_theme_choice(&context);
 
+    // The preset is applied, to the style too, and saved.
+    let sepia_background =
+        ui::theme::PALETTES[Preset::Sepia.index()][0][Accent::Blue.index()].background;
+    assert_ne!(sepia_background, ui::theme::DARK.background);
+    assert_eq!(
+        sepia,
+        (
+            Some((false, Accent::Blue, Preset::Sepia)),
+            sepia_background,
+            sepia_background,
+            Preset::Sepia
+        )
+    );
     assert_eq!(
         light,
         (
-            Some((true, Accent::Blue)),
+            Some((true, Accent::Blue, Preset::Gnome)),
             ui::theme::LIGHT.panel,
             ui::theme::LIGHT.panel
         )
     );
     // A context with no system theme reported draws dark.
-    assert_eq!(system, (Some((false, Accent::Blue)), ui::theme::DARK.panel));
+    assert_eq!(
+        system,
+        (
+            Some((false, Accent::Blue, Preset::Gnome)),
+            ui::theme::DARK.panel
+        )
+    );
     // The accent is applied, to the style too, and saved.
     let oak_accent = ui::theme::DARK_ACCENTS[Accent::Oak.index()].accent;
     assert_eq!(
         oak,
         (
-            Some((false, Accent::Oak)),
+            Some((false, Accent::Oak, Preset::Gnome)),
             oak_accent,
             oak_accent,
             Accent::Oak

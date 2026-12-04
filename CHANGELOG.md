@@ -7,6 +7,11 @@ matches the tag as the GitHub Release notes, so write entries for users.
 
 ## [Unreleased]
 
+### Added
+- Four styles in the file menu: GNOME, Sepia (warm paper), Ocean (cool blue-greys) and High contrast, each in dark and light, with any accent.
+
+### Changed
+- Light charts draw orange, green and lavender a little deeper, so they stay clear on every style's background.
 ### Changed
 - Scrolling stays smooth while a filter's matches are being counted: the count uses half the processor cores while you scroll or type, and all but two otherwise.
 

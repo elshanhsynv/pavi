@@ -114,7 +114,7 @@ crates/app/src/                (pavi)
 ├── logging.rs      the log file (`log` facade → `pavi.log`, rotated at 1 MB), the panic hook and crash reports, Open log folder
 ├── copy.rs         CopyBuilder: "Copy as" Markdown, JSON or a SQL IN list, within the clipboard limit
 ├── inspector.rs    CellDetails, column_summary, nested_schema_preview
-├── session.rs      SessionState (serde: recent files, history, saved queries, saved views (`GridView`), layouts, zoom, tab views), SessionStore (JSON in the platform's folder, `session_dir`), ThemeChoice
+├── session.rs      SessionState (serde: recent files, history, saved queries, saved views (`GridView`), layouts, zoom, style preset, tab views), SessionStore (JSON in the platform's folder, `session_dir`), ThemeChoice
 ├── sql_editor.rs   SQL tokens for highlighting, word-at-cursor completions, column quoting
 └── ui/             (mounted via #[path = "ui/mod.rs"] inside app.rs; every file is `impl PaviApp`)
     ├── toolbar.rs     top bar: file menu (path box, open file or folder, new tab, recent), Grid/SQL switch, filter box, Sort/Columns/Export menus, window controls, window resize strips
