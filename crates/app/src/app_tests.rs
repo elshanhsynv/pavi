@@ -2864,9 +2864,15 @@ fn a_parallel_match_count_adds_up_like_one_task() {
         .count_matches_by_row_group(&filter, &|_| false)
         .unwrap();
     // Chunks of 3,000 rows: 34 chunks over the 100 row groups.
-    let mut count =
-        MatchCount::start_chunked(handle, Arc::clone(&source), filter, GenerationId(1), 3_000)
-            .unwrap();
+    let mut count = MatchCount::start_chunked(
+        handle,
+        Arc::clone(&source),
+        filter,
+        GenerationId(1),
+        3_000,
+        false,
+    )
+    .unwrap();
     for _ in 0..5_000 {
         count.poll();
         if !count.running() {
@@ -2888,6 +2894,68 @@ fn a_parallel_match_count_adds_up_like_one_task() {
         }
         before += matches;
     }
+}
+
+#[test]
+fn a_match_count_leaves_workers_free_while_the_user_interacts() {
+    use crate::results::MatchCount;
+
+    let (_directory, source, path) = source(100_000);
+    let app = make_app(Arc::clone(&source), path);
+    let handle = app.runtime.as_ref().unwrap().handle();
+    let workers = handle.worker_count();
+    let filter = parquet_reader::FilterExpr::parse("name contains zz").unwrap();
+    let whole = source
+        .count_matches_by_row_group(&filter, &|_| false)
+        .unwrap();
+    // One row group per chunk: 100 chunks.
+    let start = |interactive| {
+        MatchCount::start_chunked(
+            handle.clone(),
+            Arc::clone(&source),
+            filter.clone(),
+            GenerationId(1),
+            1,
+            interactive,
+        )
+        .unwrap()
+    };
+    // Interacting: at most half the workers count at once, all along.
+    let mut count = start(true);
+    let limit = (workers / 2).clamp(1, workers.saturating_sub(2).max(1));
+    let mut most = 0;
+    for _ in 0..10_000 {
+        most = most.max(count.in_flight());
+        count.poll();
+        if !count.running() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert!(most <= limit, "{most} chunks at once, limit {limit}");
+    assert_eq!(count.total(), Some(whole.iter().sum::<u64>()));
+
+    // Not interacting: all but two workers; switching on holds back new chunks.
+    let mut count = start(false);
+    assert_eq!(count.in_flight(), workers.saturating_sub(2).clamp(1, 100));
+    count.set_interactive(true);
+    let mut finished_one = false;
+    for _ in 0..10_000 {
+        let before = count.in_flight();
+        count.poll();
+        // Once enough have finished, no more than the limit run again.
+        if count.in_flight() < before {
+            finished_one = true;
+        }
+        if finished_one && count.in_flight() <= limit {
+            break;
+        }
+        if !count.running() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert!(count.in_flight() <= limit || !count.running());
 }
 
 #[test]
