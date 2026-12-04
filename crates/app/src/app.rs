@@ -65,6 +65,9 @@ const COUNT_RESUME_GAP: u64 = 1 << 20;
 const PENDING_REPAINT: Duration = Duration::from_millis(16);
 /// How often the grid redraws while only a result's match count is running.
 const COUNT_REPAINT: Duration = Duration::from_millis(250);
+/// How long after the last scroll, key or pointer move the user counts as
+/// interacting, so a match count leaves workers free for smooth frames.
+const INTERACTION_WINDOW: Duration = Duration::from_millis(500);
 
 /// Starts counting a filter's matches per row group in the background, for a
 /// result's size and to enter it anywhere (ADR 0012). `None` when the runtime
@@ -74,12 +77,14 @@ fn match_count(
     source: &Arc<ParquetSource>,
     filter: &FilterExpr,
     generation: GenerationId,
+    interactive: bool,
 ) -> Option<MatchCount> {
     MatchCount::start(
         runtime.handle(),
         Arc::clone(source),
         filter.clone(),
         generation,
+        interactive,
     )
 }
 
@@ -168,6 +173,8 @@ pub(crate) struct PaviApp {
     summarize: crate::summarize::SummarizeState,
     /// The Add column dialog (ADR 0030).
     formula: crate::formula::FormulaState,
+    /// When the user last scrolled, typed, clicked or moved the pointer.
+    last_input: Option<std::time::Instant>,
     /// The tab's views, to undo and redo (ADR 0031).
     view_history: crate::view::ViewHistory,
     /// The name typed in the Steps menu for a view to save.
@@ -441,6 +448,7 @@ impl PaviApp {
             column_filter: None,
             summarize: crate::summarize::SummarizeState::default(),
             formula: crate::formula::FormulaState::default(),
+            last_input: None,
             view_history: crate::view::ViewHistory::default(),
             saved_view_name: String::new(),
             confirm_delete_view: None,
@@ -1451,6 +1459,7 @@ impl PaviApp {
     /// Replaces the current result with the rows of the file that pass `filter`.
     /// `expression` is the filter as text, for the status bar.
     fn start_filter(&mut self, filter: FilterExpr, expression: &str) {
+        let interacting = self.interacting();
         let Some(dataset) = &self.dataset else {
             self.filter_error = Some("Open a dataset before applying a filter".to_string());
             return;
@@ -1485,10 +1494,9 @@ impl PaviApp {
                     projected_columns,
                     execution,
                 );
-                filtered.count = self
-                    .dataset
-                    .as_ref()
-                    .and_then(|dataset| match_count(runtime, &dataset.source, &filter, generation));
+                filtered.count = self.dataset.as_ref().and_then(|dataset| {
+                    match_count(runtime, &dataset.source, &filter, generation, interacting)
+                });
                 filtered.filter = Some(filter);
                 self.filtered = Some(filtered);
                 self.refresh_grid_columns();
@@ -1724,6 +1732,7 @@ impl PaviApp {
     /// Sorts the result on screen (or the file) by `keys`. The whole result is
     /// sorted; one too large for memory spills to disk (ADR 0005).
     fn apply_sort(&mut self, keys: Vec<SortSpec>) {
+        let interacting = self.interacting();
         let Some(dataset) = &self.dataset else {
             self.status = "Open a dataset before sorting".to_string();
             return;
@@ -1775,7 +1784,7 @@ impl PaviApp {
                 // A sort keeps every row it sorts: the filter's matches, or the file.
                 filtered.count = match (&active_filter, kind, &self.dataset) {
                     (Some(filter), _, Some(dataset)) => {
-                        match_count(runtime, &dataset.source, filter, generation)
+                        match_count(runtime, &dataset.source, filter, generation, interacting)
                     }
                     (None, QueryKind::Sort, Some(dataset)) => {
                         Some(MatchCount::known(dataset.source.row_count()))
@@ -1825,7 +1834,15 @@ impl PaviApp {
         }
     }
 
+    /// Whether the user scrolled, typed, clicked or moved the pointer just
+    /// now: then a match count leaves workers free (ADR 0012).
+    fn interacting(&self) -> bool {
+        self.last_input
+            .is_some_and(|last| last.elapsed() < INTERACTION_WINDOW)
+    }
+
     fn poll_filtered(&mut self) {
+        let interacting = self.interacting();
         let Some(filtered) = &mut self.filtered else {
             return;
         };
@@ -1839,6 +1856,7 @@ impl PaviApp {
             .map(|name| format!("View \"{name}\" · "))
             .unwrap_or_default();
         if let Some(count) = &mut filtered.count {
+            count.set_interactive(interacting);
             count.poll();
         }
         // A filter's count says where its results are (ADR 0012): once every
@@ -3239,6 +3257,20 @@ impl eframe::App for PaviApp {
         self.handle_global_shortcuts(ctx);
         self.open_dropped_files(ctx);
         self.poll_open();
+        if ctx.input(|input| {
+            input.pointer.is_moving()
+                || input.raw_scroll_delta != egui::Vec2::ZERO
+                || input.events.iter().any(|event| {
+                    matches!(
+                        event,
+                        egui::Event::Key { .. }
+                            | egui::Event::Text(_)
+                            | egui::Event::PointerButton { .. }
+                    )
+                })
+        }) {
+            self.last_input = Some(std::time::Instant::now());
+        }
         if self.filtered.is_none()
             && let Some(status) = self.pages.poll(&mut self.grid)
         {

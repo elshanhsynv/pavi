@@ -24,3 +24,10 @@ A result can be entered at any row; only the rows around it are held.
 - A jump back in a SQL or sort result reruns the query; on a large sort or a join that is slow, with the usual progress. A rerun to jump doesn't add another query history entry.
 - Selections still use absolute result rows, as ADR 0003 asks. The selected row survives a jump only as the jump's target.
 - The 32,000-row bound on held rows is unchanged.
+
+## Later: counting gives way while the user interacts
+- **What was wrong:** with all workers but two counting, scrolling during a count took about twice as long a frame as without, and some frames went past 144 Hz. The count threads compete with the UI thread for memory bandwidth, not only for cores: leaving a third worker free changed nothing.
+- **What changed:** while the user scrolls, types, clicks or moves the pointer, and for 500 ms after, a count keeps at most half the workers busy; otherwise it uses all but two, as before.
+  - **How:** only new chunks are held back. Chunks are smaller (about eight per worker), so the count steps down about half a second after interaction begins.
+  - **Starting a count:** one started by a key press or click starts throttled.
+- **Cost:** a count left alone takes as long as before. One run while the user scrolls uses half the workers for that time.
