@@ -7,6 +7,9 @@ matches the tag as the GitHub Release notes, so write entries for users.
 
 ## [Unreleased]
 
+### Changed
+- Scrolling stays smooth while a filter's matches are being counted: the count uses half the processor cores while you scroll or type, and all but two otherwise.
+
 ### Security
 - Updated the Excel and OpenDocument reader (`calamine`) to 0.39 for RUSTSEC-2026-0628: a crafted `.xls`, `.xlsb` or `.ods` file could make PAVI crash or run out of memory when opened.
 
@@ -31,7 +34,6 @@ matches the tag as the GitHub Release notes, so write entries for users.
 - Filters take `starts with` and `ends with`, e.g. `city starts with "San"`.
 
 ### Changed
-- Scrolling stays smooth while a filter's matches are being counted: the count uses half the processor cores while you scroll or type, and all but two otherwise.
 - The dark theme's fifth chart colour is GNOME's yellow instead of a pale pink that was hard to tell from grey.
 - A query that prepares rows (a join, a subquery, a calculation) shows "preparing rows" and its progress; a calculation used to stay at 0% until it finished.
 
