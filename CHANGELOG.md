@@ -7,6 +7,9 @@ matches the tag as the GitHub Release notes, so write entries for users.
 
 ## [Unreleased]
 
+### Security
+- Updated the Excel and OpenDocument reader (`calamine`) to 0.39 for RUSTSEC-2026-0628: a crafted `.xls`, `.xlsb` or `.ods` file could make PAVI crash or run out of memory when opened.
+
 ## [0.9.5] - 2026-12-01
 
 ### Added
