@@ -27,12 +27,21 @@ const MAX_COUNT_CHUNK_ROWS: u64 = 64 << 20;
 /// Workers left free while a count runs: for the grid's pages and the
 /// result's own scan.
 const COUNT_FREE_WORKERS: usize = 2;
+/// While the user scrolls or types, a count keeps at most this share of the
+/// workers busy (1 in 2): every count thread competes with the UI thread for
+/// memory bandwidth, and with all but two counting, frames took twice as long
+/// and some went past a 144 Hz frame (`docs/PERFORMANCE.md`).
+const COUNT_INTERACTIVE_SHARE: usize = 2;
+/// Chunks per counting worker: smaller chunks let a count step down soon
+/// after the user starts scrolling, as running chunks finish.
+const COUNT_CHUNKS_PER_WORKER: u64 = 8;
 
 /// The background count of a filter's matches in each row group (ADR 0012).
 /// It gives the result's size, and where in the file each result row is, so
 /// the grid can start reading anywhere in the result. The row groups are cut
 /// into chunks counted on several workers at once (all but
-/// [`COUNT_FREE_WORKERS`]); a chunk is submitted as another finishes.
+/// [`COUNT_FREE_WORKERS`], or half of them while the user interacts); a
+/// chunk is submitted as another finishes.
 pub(crate) struct MatchCount {
     work: Option<CountWork>,
     /// `prefix[g]` is the number of matches before row group `g`; the last
@@ -53,6 +62,10 @@ struct CountWork {
     next_chunk: usize,
     /// At most this many chunks are counted at once.
     parallel: usize,
+    /// At most this many while the user interacts with the window.
+    interactive_parallel: usize,
+    /// The user is scrolling, typing or moving the pointer.
+    interactive: bool,
     /// Chunks being counted: the chunk, its first source row, its task.
     running: Vec<(Range<usize>, u64, PageTask)>,
     /// One count per row group of the file.
@@ -62,22 +75,24 @@ struct CountWork {
 }
 
 impl MatchCount {
-    /// Starts counting `filter`'s matches in `source`. `None` when the runtime
-    /// can't take a task now; the result then works without a count.
+    /// Starts counting `filter`'s matches in `source`, on fewer workers while
+    /// the user is `interactive`. `None` when the runtime can't take a task
+    /// now; the result then works without a count.
     pub(crate) fn start(
         runtime: RuntimeHandle,
         source: Arc<ParquetSource>,
         filter: FilterExpr,
         generation: GenerationId,
+        interactive: bool,
     ) -> Option<Self> {
         let parallel = runtime
             .worker_count()
             .saturating_sub(COUNT_FREE_WORKERS)
             .max(1);
-        // About four chunks per worker, so the workers finish together.
-        let chunk_rows = (source.row_count() / (parallel as u64 * 4))
+        // Several chunks per worker, so the workers finish together.
+        let chunk_rows = (source.row_count() / (parallel as u64 * COUNT_CHUNKS_PER_WORKER))
             .clamp(MIN_COUNT_CHUNK_ROWS, MAX_COUNT_CHUNK_ROWS);
-        Self::start_chunked(runtime, source, filter, generation, chunk_rows)
+        Self::start_chunked(runtime, source, filter, generation, chunk_rows, interactive)
     }
 
     /// [`Self::start`] with chunks of about `chunk_rows` rows (at least one
@@ -88,12 +103,15 @@ impl MatchCount {
         filter: FilterExpr,
         generation: GenerationId,
         chunk_rows: u64,
+        interactive: bool,
     ) -> Option<Self> {
         let row_groups = source.row_groups();
         let parallel = runtime
             .worker_count()
             .saturating_sub(COUNT_FREE_WORKERS)
             .max(1);
+        let interactive_parallel =
+            (runtime.worker_count() / COUNT_INTERACTIVE_SHARE).clamp(1, parallel);
         let mut chunks = Vec::new();
         let mut start = 0;
         let mut rows = 0_u64;
@@ -116,6 +134,8 @@ impl MatchCount {
                 filter,
                 generation,
                 parallel: parallel.min(chunks.len().max(1)),
+                interactive_parallel: interactive_parallel.min(chunks.len().max(1)),
+                interactive,
                 chunks,
                 next_chunk: 0,
                 running: Vec::new(),
@@ -241,11 +261,30 @@ impl MatchCount {
 
     /// Submits chunks until `parallel` are running; a full queue is retried
     /// at the next poll.
+    /// Whether the user is interacting with the window: then fewer chunks
+    /// are counted at once, from the next one submitted.
+    pub(crate) fn set_interactive(&mut self, interactive: bool) {
+        if let Some(work) = &mut self.work {
+            work.interactive = interactive;
+        }
+    }
+
+    /// Chunks being counted now.
+    #[cfg(test)]
+    pub(crate) fn in_flight(&self) -> usize {
+        self.work.as_ref().map_or(0, |work| work.running.len())
+    }
+
     fn submit_more(&mut self) {
         let Some(work) = &mut self.work else {
             return;
         };
-        while work.running.len() < work.parallel {
+        let limit = if work.interactive {
+            work.interactive_parallel
+        } else {
+            work.parallel
+        };
+        while work.running.len() < limit {
             let Some(chunk) = work.chunks.get(work.next_chunk).cloned() else {
                 return;
             };
