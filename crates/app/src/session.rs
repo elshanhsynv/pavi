@@ -123,6 +123,69 @@ impl Accent {
     }
 }
 
+/// A theme preset (ADR 0032): the grounds and text colours, in both dark
+/// and light; the accent is chosen apart.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Preset {
+    /// libadwaita's neutral greys (ADR 0025).
+    #[default]
+    Gnome,
+    /// Warm paper.
+    Sepia,
+    /// Cool blue-greys.
+    Ocean,
+    /// White or black grounds with black or white text.
+    HighContrast,
+}
+
+impl Preset {
+    /// Every preset, in the order the file menu shows them.
+    pub const ALL: [Self; 4] = [Self::Gnome, Self::Sepia, Self::Ocean, Self::HighContrast];
+
+    /// Its place in [`Self::ALL`], which is also its place in
+    /// `ui::theme::PALETTES`.
+    pub const fn index(self) -> usize {
+        self as usize
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Gnome => "GNOME",
+            Self::Sepia => "Sepia",
+            Self::Ocean => "Ocean",
+            Self::HighContrast => "High contrast",
+        }
+    }
+
+    /// Its name in the session file.
+    fn key(self) -> &'static str {
+        match self {
+            Self::Gnome => "gnome",
+            Self::Sepia => "sepia",
+            Self::Ocean => "ocean",
+            Self::HighContrast => "high-contrast",
+        }
+    }
+}
+
+impl Serialize for Preset {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.key())
+    }
+}
+
+/// An unknown name (from a newer version, or a hand edit) reads as GNOME
+/// instead of discarding the whole session.
+impl<'de> Deserialize<'de> for Preset {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let name = String::deserialize(deserializer)?;
+        Ok(Self::ALL
+            .into_iter()
+            .find(|preset| preset.key() == name)
+            .unwrap_or_default())
+    }
+}
+
 /// An unknown name (from a newer version, or a hand edit) reads as blue
 /// instead of discarding the whole session.
 impl<'de> Deserialize<'de> for Accent {
@@ -248,6 +311,8 @@ pub struct Preferences {
     pub grid_layouts: Vec<GridLayoutPreference>,
     pub theme: ThemeChoice,
     pub accent: Accent,
+    /// The theme preset (ADR 0032).
+    pub preset: Preset,
     /// Interface zoom, 1 for the normal size.
     pub zoom: f32,
 }
@@ -260,6 +325,7 @@ impl Default for Preferences {
             grid_layouts: Vec::new(),
             theme: ThemeChoice::default(),
             accent: Accent::default(),
+            preset: Preset::default(),
             zoom: 1.0,
         }
     }
@@ -798,6 +864,25 @@ fn still_there(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use tempfile::TempDir;
+
+    #[test]
+    fn keeps_the_preset_and_reads_unknown_ones_as_gnome() {
+        for preset in Preset::ALL {
+            let json = serde_json::to_string(&preset).unwrap();
+            assert_eq!(serde_json::from_str::<Preset>(&json).unwrap(), preset);
+        }
+        assert_eq!(
+            serde_json::to_string(&Preset::HighContrast).unwrap(),
+            "\"high-contrast\""
+        );
+        assert_eq!(
+            serde_json::from_str::<Preset>("\"neon\"").unwrap(),
+            Preset::Gnome
+        );
+        // A session from before presets reads as GNOME.
+        let old: Preferences = serde_json::from_str(r#"{"theme":"light"}"#).unwrap();
+        assert_eq!(old.preset, Preset::Gnome);
+    }
 
     #[test]
     fn saves_views_by_name_within_bounds() {

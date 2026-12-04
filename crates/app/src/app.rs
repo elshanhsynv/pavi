@@ -189,7 +189,7 @@ pub(crate) struct PaviApp {
     show_inspector: bool,
     /// The palette last applied (`true` for light); `None` before the first frame.
     /// The theme (light or not) and accent the style was last built for.
-    light_applied: Option<(bool, Accent)>,
+    light_applied: Option<(bool, Accent, crate::session::Preset)>,
     show_safe_full_selection: bool,
     show_nested_selection: bool,
     workspace: Workspace,
@@ -494,9 +494,17 @@ impl PaviApp {
         let system_light = ctx.system_theme().map(|theme| theme == egui::Theme::Light);
         let light = self.session.preferences.theme.is_light(system_light);
         let accent = self.session.preferences.accent;
-        if self.light_applied != Some((light, accent)) {
-            ui::theme::set_theme(ctx, light, accent);
-            self.light_applied = Some((light, accent));
+        let preset = self.session.preferences.preset;
+        if self.light_applied != Some((light, accent, preset)) {
+            ui::theme::set_theme(ctx, light, accent, preset);
+            self.light_applied = Some((light, accent, preset));
+        }
+    }
+
+    pub(super) fn set_preset(&mut self, preset: crate::session::Preset) {
+        if self.session.preferences.preset != preset {
+            self.session.preferences.preset = preset;
+            self.persist_session();
         }
     }
 

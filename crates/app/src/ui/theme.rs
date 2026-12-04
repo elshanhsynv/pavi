@@ -1,5 +1,5 @@
 use super::spacing::Spacing;
-use crate::session::Accent;
+use crate::session::{Accent, Preset};
 use eframe::egui::{self, Color32, FontFamily, FontId, Stroke};
 use std::sync::{
     Arc,
@@ -163,11 +163,13 @@ pub const LIGHT: Palette = Palette {
     type_bool: Color32::from_rgb(29, 116, 67),
     chart_series: [
         Color32::from_rgb(26, 98, 192),
-        Color32::from_rgb(210, 110, 37),
+        // Orange, green and lavender keep 3.5:1 on the tinted plots of the
+        // light presets too (ADR 0032), not only on white.
+        Color32::from_rgb(189, 99, 33),
         Color32::from_rgb(36, 72, 77),
-        Color32::from_rgb(36, 155, 100),
+        Color32::from_rgb(32, 140, 90),
         Color32::from_rgb(174, 25, 36),
-        Color32::from_rgb(160, 124, 175),
+        Color32::from_rgb(142, 110, 156),
     ],
     chart_grid: Color32::from_rgb(228, 228, 231),
 };
@@ -408,19 +410,219 @@ const fn light_accents(base: Palette) -> [Palette; 10] {
     ]
 }
 
-/// Whether the light palettes are in use, and which accent; set only by
-/// [`set_theme`].
+/// A preset's surfaces and their text (ADR 0032): every colour that isn't
+/// the accent, an error, a type label or a chart series.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Surfaces {
+    background: Color32,
+    stripe: Color32,
+    panel: Color32,
+    card: Color32,
+    header: Color32,
+    hover: Color32,
+    raised: Color32,
+    window_button: Color32,
+    window_button_hover: Color32,
+    border: Color32,
+    window_edge: Color32,
+    input_border: Color32,
+    grid_line: Color32,
+    text: Color32,
+    muted: Color32,
+    disabled: Color32,
+    chart_grid: Color32,
+}
+
+const fn with_surfaces(base: Palette, surfaces: Surfaces) -> Palette {
+    Palette {
+        background: surfaces.background,
+        stripe: surfaces.stripe,
+        panel: surfaces.panel,
+        card: surfaces.card,
+        header: surfaces.header,
+        hover: surfaces.hover,
+        raised: surfaces.raised,
+        window_button: surfaces.window_button,
+        window_button_hover: surfaces.window_button_hover,
+        border: surfaces.border,
+        window_edge: surfaces.window_edge,
+        input_border: surfaces.input_border,
+        grid_line: surfaces.grid_line,
+        text: surfaces.text,
+        muted: surfaces.muted,
+        disabled: surfaces.disabled,
+        chart_grid: surfaces.chart_grid,
+        ..base
+    }
+}
+
+/// Sepia: warm paper (dark).
+const SEPIA_DARK: Surfaces = Surfaces {
+    background: Color32::from_rgb(33, 29, 25),
+    stripe: Color32::from_rgb(38, 33, 29),
+    panel: Color32::from_rgb(50, 43, 37),
+    card: Color32::from_rgb(59, 51, 44),
+    header: Color32::from_rgb(54, 47, 40),
+    hover: Color32::from_rgb(74, 64, 55),
+    raised: Color32::from_rgb(87, 76, 65),
+    window_button: Color32::from_rgb(74, 64, 55),
+    window_button_hover: Color32::from_rgb(90, 78, 67),
+    border: Color32::from_rgb(68, 58, 49),
+    window_edge: Color32::from_rgb(98, 85, 72),
+    input_border: Color32::from_rgb(152, 137, 122),
+    grid_line: Color32::from_rgb(50, 43, 37),
+    text: Color32::from_rgb(240, 230, 214),
+    muted: Color32::from_rgb(189, 174, 152),
+    disabled: Color32::from_rgb(110, 98, 85),
+    chart_grid: Color32::from_rgb(59, 51, 44),
+};
+
+/// Sepia: warm paper (light).
+const SEPIA_LIGHT: Surfaces = Surfaces {
+    background: Color32::from_rgb(251, 245, 233),
+    stripe: Color32::from_rgb(247, 240, 226),
+    panel: Color32::from_rgb(245, 238, 223),
+    card: Color32::from_rgb(251, 245, 233),
+    header: Color32::from_rgb(248, 242, 229),
+    hover: Color32::from_rgb(225, 212, 186),
+    raised: Color32::from_rgb(252, 247, 236),
+    window_button: Color32::from_rgb(225, 212, 186),
+    window_button_hover: Color32::from_rgb(210, 195, 166),
+    border: Color32::from_rgb(214, 200, 172),
+    window_edge: Color32::from_rgb(186, 170, 140),
+    input_border: Color32::from_rgb(128, 111, 88),
+    grid_line: Color32::from_rgb(237, 226, 203),
+    text: Color32::from_rgb(59, 47, 32),
+    muted: Color32::from_rgb(106, 90, 68),
+    disabled: Color32::from_rgb(170, 156, 132),
+    chart_grid: Color32::from_rgb(230, 219, 196),
+};
+
+/// Ocean: cool blue-greys (dark).
+const OCEAN_DARK: Surfaces = Surfaces {
+    background: Color32::from_rgb(24, 29, 38),
+    stripe: Color32::from_rgb(29, 35, 45),
+    panel: Color32::from_rgb(36, 43, 55),
+    card: Color32::from_rgb(44, 52, 66),
+    header: Color32::from_rgb(40, 48, 60),
+    hover: Color32::from_rgb(56, 66, 82),
+    raised: Color32::from_rgb(66, 77, 95),
+    window_button: Color32::from_rgb(56, 66, 82),
+    window_button_hover: Color32::from_rgb(72, 84, 104),
+    border: Color32::from_rgb(52, 61, 76),
+    window_edge: Color32::from_rgb(82, 95, 116),
+    input_border: Color32::from_rgb(130, 145, 168),
+    grid_line: Color32::from_rgb(36, 43, 55),
+    text: Color32::from_rgb(229, 236, 244),
+    muted: Color32::from_rgb(160, 174, 193),
+    disabled: Color32::from_rgb(96, 108, 126),
+    chart_grid: Color32::from_rgb(44, 52, 66),
+};
+
+/// Ocean: cool blue-greys (light).
+const OCEAN_LIGHT: Surfaces = Surfaces {
+    background: Color32::from_rgb(247, 250, 253),
+    stripe: Color32::from_rgb(241, 245, 250),
+    panel: Color32::from_rgb(238, 243, 249),
+    card: Color32::from_rgb(247, 250, 253),
+    header: Color32::from_rgb(242, 246, 251),
+    hover: Color32::from_rgb(214, 225, 237),
+    raised: Color32::from_rgb(255, 255, 255),
+    window_button: Color32::from_rgb(214, 225, 237),
+    window_button_hover: Color32::from_rgb(196, 210, 226),
+    border: Color32::from_rgb(204, 216, 230),
+    window_edge: Color32::from_rgb(172, 188, 208),
+    input_border: Color32::from_rgb(106, 124, 148),
+    grid_line: Color32::from_rgb(228, 235, 243),
+    text: Color32::from_rgb(30, 41, 56),
+    muted: Color32::from_rgb(78, 94, 116),
+    disabled: Color32::from_rgb(150, 165, 184),
+    chart_grid: Color32::from_rgb(222, 231, 240),
+};
+
+/// High contrast: white or black grounds, black or white text (dark).
+const HIGH_CONTRAST_DARK: Surfaces = Surfaces {
+    background: Color32::from_rgb(0, 0, 0),
+    stripe: Color32::from_rgb(16, 16, 16),
+    panel: Color32::from_rgb(18, 18, 18),
+    card: Color32::from_rgb(26, 26, 26),
+    header: Color32::from_rgb(24, 24, 24),
+    hover: Color32::from_rgb(52, 52, 52),
+    raised: Color32::from_rgb(64, 64, 64),
+    window_button: Color32::from_rgb(52, 52, 52),
+    window_button_hover: Color32::from_rgb(80, 80, 80),
+    border: Color32::from_rgb(128, 128, 128),
+    window_edge: Color32::from_rgb(160, 160, 160),
+    input_border: Color32::from_rgb(136, 136, 136),
+    grid_line: Color32::from_rgb(60, 60, 60),
+    text: Color32::from_rgb(255, 255, 255),
+    muted: Color32::from_rgb(220, 220, 220),
+    disabled: Color32::from_rgb(140, 140, 140),
+    chart_grid: Color32::from_rgb(48, 48, 48),
+};
+
+/// High contrast: white or black grounds, black or white text (light).
+const HIGH_CONTRAST_LIGHT: Surfaces = Surfaces {
+    background: Color32::from_rgb(255, 255, 255),
+    stripe: Color32::from_rgb(242, 242, 242),
+    panel: Color32::from_rgb(240, 240, 240),
+    card: Color32::from_rgb(255, 255, 255),
+    header: Color32::from_rgb(235, 235, 235),
+    hover: Color32::from_rgb(210, 210, 210),
+    raised: Color32::from_rgb(255, 255, 255),
+    window_button: Color32::from_rgb(210, 210, 210),
+    window_button_hover: Color32::from_rgb(190, 190, 190),
+    border: Color32::from_rgb(110, 110, 110),
+    window_edge: Color32::from_rgb(90, 90, 90),
+    input_border: Color32::from_rgb(60, 60, 60),
+    grid_line: Color32::from_rgb(200, 200, 200),
+    text: Color32::from_rgb(0, 0, 0),
+    muted: Color32::from_rgb(40, 40, 40),
+    disabled: Color32::from_rgb(120, 120, 120),
+    chart_grid: Color32::from_rgb(220, 220, 220),
+};
+
+/// Every palette (ADR 0032): by preset in the order of `Preset::ALL`, then
+/// dark and light, then accent in the order of `Accent::ALL`. GNOME's is
+/// [`DARK_ACCENTS`] and [`LIGHT_ACCENTS`].
+pub const PALETTES: [[[Palette; 10]; 2]; 4] = [
+    [DARK_ACCENTS, LIGHT_ACCENTS],
+    [
+        dark_accents(with_surfaces(DARK, SEPIA_DARK)),
+        light_accents(with_surfaces(LIGHT, SEPIA_LIGHT)),
+    ],
+    [
+        dark_accents(with_surfaces(DARK, OCEAN_DARK)),
+        light_accents(with_surfaces(LIGHT, OCEAN_LIGHT)),
+    ],
+    [
+        dark_accents(with_surfaces(DARK, HIGH_CONTRAST_DARK)),
+        light_accents(with_surfaces(LIGHT, HIGH_CONTRAST_LIGHT)),
+    ],
+];
+
+/// Whether the light palettes are in use, which accent and which preset;
+/// set only by [`set_theme`].
 static LIGHT_IN_USE: AtomicBool = AtomicBool::new(false);
 static ACCENT_IN_USE: AtomicUsize = AtomicUsize::new(0);
+static PRESET_IN_USE: AtomicUsize = AtomicUsize::new(0);
 
-/// The palette for a theme and an accent.
-pub fn palette_for(light: bool, accent: Accent) -> &'static Palette {
-    let (table, fallback) = if light {
-        (&LIGHT_ACCENTS, &LIGHT)
-    } else {
-        (&DARK_ACCENTS, &DARK)
-    };
-    table.get(accent.index()).unwrap_or(fallback)
+/// The palette for a preset, a theme and an accent.
+pub fn palette_for(preset: Preset, light: bool, accent: Accent) -> &'static Palette {
+    let fallback = if light { &LIGHT } else { &DARK };
+    PALETTES
+        .get(preset.index())
+        .and_then(|modes| modes.get(usize::from(light)))
+        .and_then(|accents| accents.get(accent.index()))
+        .unwrap_or(fallback)
+}
+
+/// The preset in use.
+fn preset_in_use() -> Preset {
+    Preset::ALL
+        .get(PRESET_IN_USE.load(Ordering::Relaxed))
+        .copied()
+        .unwrap_or_default()
 }
 
 /// The palette in use.
@@ -428,13 +630,18 @@ pub fn palette() -> &'static Palette {
     let light = LIGHT_IN_USE.load(Ordering::Relaxed);
     let index = ACCENT_IN_USE.load(Ordering::Relaxed);
     let accent = Accent::ALL.get(index).copied().unwrap_or_default();
-    palette_for(light, accent)
+    palette_for(preset_in_use(), light, accent)
 }
 
 /// What an accent looks like in the theme in use: the colour of its swatch
 /// in the file menu.
 pub fn accent_swatch(accent: Accent) -> Color32 {
-    palette_for(LIGHT_IN_USE.load(Ordering::Relaxed), accent).switch_on
+    palette_for(
+        preset_in_use(),
+        LIGHT_IN_USE.load(Ordering::Relaxed),
+        accent,
+    )
+    .switch_on
 }
 
 pub fn background() -> Color32 {
@@ -752,16 +959,18 @@ fn fonts() -> egui::FontDefinitions {
 /// the first frame; [`set_theme`] switches the palette afterwards.
 pub fn apply(ctx: &egui::Context) {
     ctx.set_fonts(fonts());
-    set_theme(ctx, false, Accent::Blue);
+    set_theme(ctx, false, Accent::Blue, Preset::Gnome);
 }
 
-/// Switches every colour to the light (`true`) or dark palette in `accent`.
+/// Switches every colour to the light (`true`) or dark palette of `preset`
+/// in `accent`.
 /// The style is written to both of egui's theme slots, so egui following
 /// the system theme can't swap in a style PAVI didn't make.
-pub fn set_theme(ctx: &egui::Context, light: bool, accent: Accent) {
+pub fn set_theme(ctx: &egui::Context, light: bool, accent: Accent, preset: Preset) {
     LIGHT_IN_USE.store(light, Ordering::Relaxed);
     ACCENT_IN_USE.store(accent.index(), Ordering::Relaxed);
-    let style = Arc::new(style(ctx, light, palette_for(light, accent)));
+    PRESET_IN_USE.store(preset.index(), Ordering::Relaxed);
+    let style = Arc::new(style(ctx, light, palette_for(preset, light, accent)));
     ctx.set_style_of(egui::Theme::Dark, Arc::clone(&style));
     ctx.set_style_of(egui::Theme::Light, style);
 }
@@ -891,7 +1100,7 @@ mod tests {
 
     #[test]
     fn both_palettes_keep_text_legible() {
-        for palette in DARK_ACCENTS.iter().chain(LIGHT_ACCENTS.iter()) {
+        for palette in PALETTES.iter().flatten().flatten() {
             for surface in [
                 palette.background,
                 palette.stripe,
@@ -1030,8 +1239,48 @@ mod tests {
     }
 
     #[test]
+    fn presets_change_only_surfaces_and_text() {
+        assert_eq!(
+            PALETTES[Preset::Gnome.index()],
+            [DARK_ACCENTS, LIGHT_ACCENTS]
+        );
+        for (preset, modes) in PALETTES.iter().enumerate() {
+            for (mode, accents) in modes.iter().enumerate() {
+                for (index, palette) in accents.iter().enumerate() {
+                    let gnome = PALETTES[0][mode][index];
+                    // The accent, errors, type labels and chart series stay.
+                    assert_eq!(
+                        (
+                            palette.accent,
+                            palette.selected,
+                            palette.error,
+                            palette.type_number
+                        ),
+                        (gnome.accent, gnome.selected, gnome.error, gnome.type_number),
+                        "preset {preset}, mode {mode}, accent {index}"
+                    );
+                    assert_eq!(palette.chart_series, gnome.chart_series);
+                    if preset > 0 {
+                        // Its own grounds or text (high contrast keeps white).
+                        assert!(
+                            palette.panel != gnome.panel || palette.text != gnome.text,
+                            "preset {preset} looks like GNOME"
+                        );
+                    }
+                }
+            }
+        }
+        for preset in Preset::ALL {
+            assert_eq!(
+                palette_for(preset, true, Accent::Oak),
+                &PALETTES[preset.index()][1][Accent::Oak.index()]
+            );
+        }
+    }
+
+    #[test]
     fn chart_series_stay_apart() {
-        for palette in DARK_ACCENTS.iter().chain(LIGHT_ACCENTS.iter()) {
+        for palette in PALETTES.iter().flatten().flatten() {
             let series = palette.chart_series;
             for (index, color) in series.iter().enumerate() {
                 // Marks on the plot: WCAG 1.4.11 non-text contrast, with room.

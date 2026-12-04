@@ -217,6 +217,7 @@ impl PaviApp {
         let mut compare = false;
         let mut theme_choice = None;
         let mut accent_choice = None;
+        let mut preset_choice = None;
         let mut zoom = None;
         let mut shortcuts = false;
         let mut clear_recent = false;
@@ -269,6 +270,18 @@ impl PaviApp {
                     ],
                 ) {
                     theme_choice = Some(choice);
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.add_space(Spacing::Md.px());
+                ui.label(RichText::new("Style").color(theme::muted()));
+                ui.add_space(Spacing::Sm.px());
+                let presets =
+                    crate::session::Preset::ALL.map(|preset| (preset, preset.label(), true));
+                if let Some(preset) =
+                    widgets::segmented(ui, self.session.preferences.preset, &presets)
+                {
+                    preset_choice = Some(preset);
                 }
             });
             ui.horizontal(|ui| {
@@ -382,6 +395,9 @@ impl PaviApp {
         }
         if let Some(accent) = accent_choice {
             self.set_accent(accent);
+        }
+        if let Some(preset) = preset_choice {
+            self.set_preset(preset);
         }
         if let Some(choice) = theme_choice {
             self.set_theme_choice(choice);
