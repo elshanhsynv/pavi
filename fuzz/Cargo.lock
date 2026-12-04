@@ -990,11 +990,13 @@ dependencies = [
  "arrow-array",
  "arrow-ipc",
  "arrow-schema",
+ "cfb",
  "libfuzzer-sys",
  "parquet",
  "parquet_reader",
  "pavi_query",
  "pavi_runtime",
+ "zip",
 ]
 
 [[package]]

@@ -18,6 +18,11 @@ parquet = { version = "60", features = ["arrow"] }
 parquet_reader = { path = "../crates/parquet" }
 pavi_query = { path = "../crates/query" }
 pavi_runtime = { path = "../crates/runtime" }
+# Seeds for the legacy workbook formats: an OLE2 container for `.xls`, and
+# zips for `.xlsb` and `.ods`. Both are already in the tree (calamine reads
+# `.xls` with `cfb`; PAVI and calamine read zips with `zip`).
+cfb = "0.16"
+zip = { version = "9", default-features = false }
 
 # Kept out of the main workspace: it needs nightly and libFuzzer.
 [workspace]

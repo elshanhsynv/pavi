@@ -6,7 +6,7 @@ memory use before users do. It covers the inputs PAVI does not control (see `SEC
 | Target | Input | What it exercises |
 |---|---|---|
 | `parquet_file` | Raw bytes saved as a `.parquet` file | `ParquetSource::open` (footer, schema, statistics), first/last page reads, top-N sort, grouped aggregate, cell formatting for grid/CSV |
-| `other_formats` | First byte picks `.csv`, `.tsv`, `.jsonl`, `.arrow` or `.xlsx`, and import options (encoding, header line, every column as text); the rest is the file | Workbook detection, size checks and sheet reading (ADR 0021), encoding detection and decoding (ADR 0020), delimiter sniffing, CSV/JSON type inference, the JSON-array reader, Arrow file/stream detection, conversion to the temporary Parquet file (ADR 0007), first page read, cell formatting |
+| `other_formats` | First byte picks `.csv`, `.tsv`, `.jsonl`, `.arrow`, `.xlsx`, `.xls`, `.xlsb` or `.ods` (its low three bits), and import options (encoding, header line, every column as text); the rest is the file | Workbook detection, size checks and sheet reading (ADR 0021), encoding detection and decoding (ADR 0020), delimiter sniffing, CSV/JSON type inference, the JSON-array reader, Arrow file/stream detection, conversion to the temporary Parquet file (ADR 0007), first page read, cell formatting |
 | `filter_expr` | Filter-box text | `FilterExpr::parse`, type checks, evaluation on every fixture column type, filtered scan with statistics pruning |
 | `sql_query` | SQL-workspace text | `SqlAst::parse` → logical plan → `Planner::plan` → the matching aggregate/sort/filter/window read, then formatting |
 
@@ -34,7 +34,7 @@ cargo +nightly fuzz run sql_query -- -max_total_time=300
 ```
 
 The first command writes seed inputs to `fuzz/corpus/<target>/`: small valid Parquet files in every
-codec (plain, snappy, zstd, gzip, lz4, brotli), and example filters and queries. The fuzzer mutates
+codec (plain, snappy, zstd, gzip, lz4, brotli), a small file in each format `other_formats` opens, and example filters and queries. The workbook seeds are built in code: `.xls` as BIFF8 records in an OLE2 container, and `.xlsb` and `.ods` as zips stored uncompressed, so mutations land on the parts. A changed byte inside a zip entry still fails the entry's checksum, so the `.xlsx`, `.xlsb` and `.ods` parsers are reached mostly through mutations of the zip's structure; `.xls` has no checksum, and its record parser is fuzzed directly. A test in `fuzz/src/lib.rs` checks that every seed opens. The fuzzer mutates
 those, which reaches deep code much faster than starting from nothing. The corpus grows as it runs
 and is git-ignored.
 

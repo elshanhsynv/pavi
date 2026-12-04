@@ -3,6 +3,7 @@
 use std::{
     cell::RefCell,
     fs::{self, File},
+    io::{Cursor, Write},
     panic::{self, AssertUnwindSafe},
     path::{Path, PathBuf},
     sync::{Arc, OnceLock},
@@ -234,8 +235,11 @@ pub fn parquet_seeds() -> Vec<(String, Vec<u8>)> {
         .collect()
 }
 
-/// File extensions the `other_formats` target picks from with its first byte.
-pub const OTHER_FORMAT_EXTENSIONS: &[&str] = &["csv", "tsv", "jsonl", "arrow", "xlsx"];
+/// File extensions the `other_formats` target picks from with its first byte
+/// (its low three bits): every format PAVI imports, so the legacy workbook
+/// readers (`.xls`, `.xlsb`, `.ods`) are fuzzed as well as `.xlsx`.
+pub const OTHER_FORMAT_EXTENSIONS: &[&str] =
+    &["csv", "tsv", "jsonl", "arrow", "xlsx", "xls", "xlsb", "ods"];
 
 /// Seeds for `other_formats`: the selector byte, then a small file of that format.
 pub fn other_format_seeds() -> Vec<(String, Vec<u8>)> {
@@ -268,7 +272,10 @@ pub fn other_format_seeds() -> Vec<(String, Vec<u8>)> {
         ("seed-tsv".to_string(), with(1, b"a\tb\n1\ttrue\n")),
         (
             "seed-jsonl".to_string(),
-            with(2, b"{\"id\": 1, \"tags\": [1, 2], \"point\": {\"x\": 0.5}}\n{\"id\": null}\n"),
+            with(
+                2,
+                b"{\"id\": 1, \"tags\": [1, 2], \"point\": {\"x\": 0.5}}\n{\"id\": null}\n",
+            ),
         ),
         (
             "seed-json-array".to_string(),
@@ -276,7 +283,316 @@ pub fn other_format_seeds() -> Vec<(String, Vec<u8>)> {
         ),
         ("seed-arrow".to_string(), with(3, &arrow)),
         ("seed-xlsx".to_string(), with(4, &xlsx)),
+        ("seed-xls".to_string(), with(5, &xls_seed())),
+        ("seed-xlsb".to_string(), with(6, &xlsb_seed())),
+        ("seed-ods".to_string(), with(7, &ods_seed())),
     ]
+}
+
+/// The cells every workbook seed holds: a header row, then a number, a
+/// text, a true/false and a date-like number per row.
+const WORKBOOK_HEADER: [&str; 4] = ["id", "name", "flag", "day"];
+const WORKBOOK_ROWS: u16 = 3;
+
+/// A small `.xls`: BIFF8 records in the "Workbook" stream of an OLE2
+/// (compound file) container. The workbook globals give one sheet and a
+/// shared string table for the header; the sheet has Dimensions, LabelSst,
+/// Number, Label and BoolErr cells.
+fn xls_seed() -> Vec<u8> {
+    fn record(out: &mut Vec<u8>, typ: u16, data: &[u8]) {
+        out.extend_from_slice(&typ.to_le_bytes());
+        out.extend_from_slice(
+            &u16::try_from(data.len())
+                .expect("small record")
+                .to_le_bytes(),
+        );
+        out.extend_from_slice(data);
+    }
+    // BOF: BIFF8, then the substream's kind (5 globals, 0x10 a worksheet).
+    let bof = |kind: u16| {
+        let mut data = Vec::new();
+        data.extend_from_slice(&0x0600_u16.to_le_bytes());
+        data.extend_from_slice(&kind.to_le_bytes());
+        data.extend_from_slice(&[0; 12]);
+        data
+    };
+    // Row, column and format index, the start of every cell record.
+    let cell = |row: u16, column: u16| {
+        let mut data = Vec::new();
+        data.extend_from_slice(&row.to_le_bytes());
+        data.extend_from_slice(&column.to_le_bytes());
+        data.extend_from_slice(&0_u16.to_le_bytes());
+        data
+    };
+    // A string as Label and SST hold it: length, flags (0: one byte a
+    // character), characters.
+    let string = |data: &mut Vec<u8>, text: &str| {
+        data.extend_from_slice(&u16::try_from(text.len()).expect("short text").to_le_bytes());
+        data.push(0);
+        data.extend_from_slice(text.as_bytes());
+    };
+
+    let mut sheet = Vec::new();
+    record(&mut sheet, 0x0809, &bof(0x0010));
+    let mut dimensions = Vec::new();
+    dimensions.extend_from_slice(&0_u32.to_le_bytes());
+    dimensions.extend_from_slice(&u32::from(WORKBOOK_ROWS).to_le_bytes());
+    dimensions.extend_from_slice(&0_u16.to_le_bytes());
+    dimensions.extend_from_slice(&4_u16.to_le_bytes());
+    dimensions.extend_from_slice(&0_u16.to_le_bytes());
+    record(&mut sheet, 0x0200, &dimensions);
+    for (column, index) in (0_u16..).zip(0_u32..4) {
+        let mut data = cell(0, column);
+        data.extend_from_slice(&index.to_le_bytes());
+        record(&mut sheet, 0x00FD, &data); // LabelSst
+    }
+    for row in 1..WORKBOOK_ROWS {
+        let mut data = cell(row, 0);
+        data.extend_from_slice(&(f64::from(row) * 1.5).to_le_bytes());
+        record(&mut sheet, 0x0203, &data); // Number
+        let mut data = cell(row, 1);
+        string(&mut data, &format!("name {row}"));
+        record(&mut sheet, 0x0204, &data); // Label
+        let mut data = cell(row, 2);
+        data.extend_from_slice(&[u8::from(row == 1), 0]);
+        record(&mut sheet, 0x0205, &data); // BoolErr: a boolean
+        let mut data = cell(row, 3);
+        data.extend_from_slice(&(45_000.0 + f64::from(row)).to_le_bytes());
+        record(&mut sheet, 0x0203, &data);
+    }
+    record(&mut sheet, 0x000A, &[]); // EOF
+
+    let name = "Sheet1";
+    let mut globals = Vec::new();
+    record(&mut globals, 0x0809, &bof(0x0005));
+    record(&mut globals, 0x0042, &1200_u16.to_le_bytes()); // CodePage: UTF-16
+    // BoundSheet8: where the sheet starts in the stream (filled in below),
+    // visible, a worksheet, its name.
+    let offset_at = globals.len() + 4;
+    let mut bound = vec![
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        u8::try_from(name.len()).expect("short name"),
+        0,
+    ];
+    bound.extend_from_slice(name.as_bytes());
+    record(&mut globals, 0x0085, &bound);
+    let mut sst = Vec::new();
+    sst.extend_from_slice(&4_u32.to_le_bytes());
+    sst.extend_from_slice(&4_u32.to_le_bytes());
+    for text in WORKBOOK_HEADER {
+        string(&mut sst, text);
+    }
+    record(&mut globals, 0x00FC, &sst);
+    record(&mut globals, 0x000A, &[]); // EOF
+    let offset = u32::try_from(globals.len())
+        .expect("small stream")
+        .to_le_bytes();
+    globals[offset_at..offset_at + 4].copy_from_slice(&offset);
+    globals.extend_from_slice(&sheet);
+
+    let mut file = cfb::CompoundFile::create(Cursor::new(Vec::new())).expect("compound file");
+    file.create_stream("/Workbook")
+        .expect("workbook stream")
+        .write_all(&globals)
+        .expect("write workbook");
+    file.flush().expect("flush compound file");
+    file.into_inner().into_inner()
+}
+
+/// A zip of `parts`, stored uncompressed, so the fuzzer's changes land on
+/// the parts themselves (a changed byte still fails the entry's checksum).
+fn stored_zip(parts: &[(&str, Vec<u8>)]) -> Vec<u8> {
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (name, bytes) in parts {
+        zip.start_file(*name, options).expect("zip entry");
+        zip.write_all(bytes).expect("write zip entry");
+    }
+    zip.finish().expect("finish zip").into_inner()
+}
+
+/// A small `.xlsb`: the workbook's and the sheet's binary records (BIFF12,
+/// MS-XLSB) in a zip with the relationship that links them.
+fn xlsb_seed() -> Vec<u8> {
+    // A record: its type and length as 7-bit groups, then its data.
+    fn record(out: &mut Vec<u8>, typ: u16, data: &[u8]) {
+        if typ < 0x80 {
+            out.push(u8::try_from(typ).expect("one byte"));
+        } else {
+            out.push(u8::try_from(typ & 0x7F).expect("seven bits") | 0x80);
+            out.push(u8::try_from(typ >> 7).expect("second byte"));
+        }
+        let mut length = data.len();
+        loop {
+            let byte = u8::try_from(length & 0x7F).expect("seven bits");
+            length >>= 7;
+            if length == 0 {
+                out.push(byte);
+                break;
+            }
+            out.push(byte | 0x80);
+        }
+        out.extend_from_slice(data);
+    }
+    let wide = |data: &mut Vec<u8>, text: &str| {
+        let units = text.encode_utf16().collect::<Vec<_>>();
+        data.extend_from_slice(
+            &u32::try_from(units.len())
+                .expect("short text")
+                .to_le_bytes(),
+        );
+        for unit in units {
+            data.extend_from_slice(&unit.to_le_bytes());
+        }
+    };
+    // Column and style, the start of every cell record.
+    let cell = |column: u32| {
+        let mut data = Vec::new();
+        data.extend_from_slice(&column.to_le_bytes());
+        data.extend_from_slice(&0_u32.to_le_bytes());
+        data
+    };
+
+    let mut workbook = Vec::new();
+    record(&mut workbook, 0x0083, &[]); // BrtBeginBook
+    record(&mut workbook, 0x008F, &[]); // BrtBeginBundleShs
+    let mut bundle = Vec::new();
+    bundle.extend_from_slice(&0_u32.to_le_bytes()); // visible
+    bundle.extend_from_slice(&1_u32.to_le_bytes()); // sheet id
+    wide(&mut bundle, "rId1");
+    wide(&mut bundle, "Sheet1");
+    record(&mut workbook, 0x009C, &bundle); // BrtBundleSh
+    record(&mut workbook, 0x0090, &[]); // BrtEndBundleShs
+    record(&mut workbook, 0x0084, &[]); // BrtEndBook
+
+    let mut sheet = Vec::new();
+    record(&mut sheet, 0x0081, &[]); // BrtBeginSheet
+    let mut dimensions = Vec::new();
+    for value in [0, u32::from(WORKBOOK_ROWS) - 1, 0, 3_u32] {
+        dimensions.extend_from_slice(&value.to_le_bytes());
+    }
+    record(&mut sheet, 0x0094, &dimensions); // BrtWsDim
+    record(&mut sheet, 0x0091, &[]); // BrtBeginSheetData
+    for row in 0..u32::from(WORKBOOK_ROWS) {
+        let mut header = row.to_le_bytes().to_vec();
+        header.extend_from_slice(&[0; 13]);
+        record(&mut sheet, 0x0000, &header); // BrtRowHdr
+        if row == 0 {
+            for (column, text) in (0_u32..).zip(WORKBOOK_HEADER) {
+                let mut data = cell(column);
+                wide(&mut data, text);
+                record(&mut sheet, 0x0006, &data); // BrtCellSt
+            }
+            continue;
+        }
+        let mut data = cell(0);
+        data.extend_from_slice(&(f64::from(row) * 1.5).to_le_bytes());
+        record(&mut sheet, 0x0005, &data); // BrtCellReal
+        let mut data = cell(1);
+        wide(&mut data, &format!("name {row}"));
+        record(&mut sheet, 0x0006, &data); // BrtCellSt
+        let mut data = cell(2);
+        data.push(u8::from(row == 1));
+        record(&mut sheet, 0x0004, &data); // BrtCellBool
+        let mut data = cell(3);
+        // An RK number: a whole number shifted left by two, flagged whole.
+        let rk = (45_000_i32 + i32::try_from(row).expect("few rows")) << 2 | 2;
+        data.extend_from_slice(&rk.to_le_bytes());
+        record(&mut sheet, 0x0002, &data); // BrtCellRk
+    }
+    record(&mut sheet, 0x0092, &[]); // BrtEndSheetData
+    record(&mut sheet, 0x0082, &[]); // BrtEndSheet
+
+    let relationships = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.bin"/></Relationships>"#;
+    let content_types = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="bin" ContentType="application/vnd.ms-excel.sheet.binary.macroEnabled.main"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/></Types>"#;
+    stored_zip(&[
+        ("[Content_Types].xml", content_types.to_vec()),
+        ("xl/workbook.bin", workbook),
+        ("xl/_rels/workbook.bin.rels", relationships.to_vec()),
+        ("xl/worksheets/sheet1.bin", sheet),
+    ])
+}
+
+/// A small `.ods`: OpenDocument's `mimetype`, `content.xml` and manifest, with a
+/// string, float, boolean and date cell a row and a repeated row.
+fn ods_seed() -> Vec<u8> {
+    let mut content = String::from(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.2"><office:body><office:spreadsheet><table:table table:name="Sheet1"><table:table-row>"#,
+    );
+    for text in WORKBOOK_HEADER {
+        content.push_str(&format!(
+            r#"<table:table-cell office:value-type="string"><text:p>{text}</text:p></table:table-cell>"#
+        ));
+    }
+    content.push_str("</table:table-row>");
+    for row in 1..WORKBOOK_ROWS {
+        let repeated = if row == 1 {
+            ""
+        } else {
+            r#" table:number-rows-repeated="2""#
+        };
+        content.push_str(&format!(
+            r#"<table:table-row{repeated}><table:table-cell office:value-type="float" office:value="{}"><text:p>x</text:p></table:table-cell><table:table-cell office:value-type="string"><text:p>name {row}</text:p></table:table-cell><table:table-cell office:value-type="boolean" office:boolean-value="{}"><text:p>x</text:p></table:table-cell><table:table-cell office:value-type="date" office:date-value="2024-01-0{row}"><text:p>x</text:p></table:table-cell></table:table-row>"#,
+            f64::from(row) * 1.5,
+            row == 1,
+        ));
+    }
+    content.push_str("</table:table></office:spreadsheet></office:body></office:document-content>");
+    stored_zip(&[
+        (
+            "mimetype",
+            b"application/vnd.oasis.opendocument.spreadsheet".to_vec(),
+        ),
+        ("content.xml", content.into_bytes()),
+        (
+            "META-INF/manifest.xml",
+            br#"<?xml version="1.0" encoding="UTF-8"?>
+<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.2"><manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.spreadsheet"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>"#
+                .to_vec(),
+        ),
+    ])
+}
+
+#[cfg(test)]
+mod tests {
+    use parquet_reader::{ImportOptions, ParquetSource};
+
+    /// Every `other_formats` seed is a file PAVI opens, so the fuzzer starts
+    /// from real structure in each format.
+    #[test]
+    fn every_other_format_seed_opens() {
+        for (name, bytes) in super::other_format_seeds() {
+            let (&selector, contents) = bytes.split_first().unwrap();
+            let extension = super::OTHER_FORMAT_EXTENSIONS
+                [usize::from(selector) % super::OTHER_FORMAT_EXTENSIONS.len()];
+            let path = super::scratch_dir().join(format!("check-{name}.{extension}"));
+            std::fs::write(&path, contents).unwrap();
+            let source =
+                ParquetSource::open_with_options(&path, None, &ImportOptions::default(), &|_| {
+                    false
+                })
+                .unwrap_or_else(|error| panic!("{name}: {error:#}"));
+            assert!(source.row_count() >= 1, "{name}: no rows");
+            if ["xls", "xlsb", "ods"].contains(&extension) {
+                // The header row names the columns; the rest are rows.
+                assert_eq!(source.column_count(), 4, "{name}");
+                assert!(
+                    source.row_count() >= 2,
+                    "{name}: {} rows",
+                    source.row_count()
+                );
+            }
+        }
+    }
 }
 
 pub const FILTER_SEEDS: &[&str] = &[
