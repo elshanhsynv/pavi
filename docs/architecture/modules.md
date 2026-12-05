@@ -13,7 +13,7 @@ PAVI opens local Parquet files, or a folder of them as one table (ADR 0006), eac
 | Area | What's used | Where |
 |---|---|---|
 | Language | Rust **edition 2024** in every crate. The toolchain is pinned to **1.99.1** with rustfmt and clippy in `rust-toolchain.toml`, used locally and by CI. No `rust-version`/MSRV is declared; the code uses let-chains, which need Rust ≥ 1.88. | `rust-toolchain.toml`, `crates/*/Cargo.toml` |
-| GUI | `eframe 0.31.1` with default features → **glow** (OpenGL) renderer, winit, accesskit. **No `persistence` feature.** `egui_extras 0.31` (`TableBuilder`) for the grid. No `egui_plot` — charts are hand-painted. | `Cargo.toml`, `crates/app/Cargo.toml` |
+| GUI | `eframe 0.31.1` with default features plus `wgpu`: the **wgpu** renderer (Vulkan, DirectX 12 or Metal, ADR 0033), with **glow** (OpenGL) as the fallback; winit, accesskit. `wgpu 24` directly, only to add its `dx12` and `metal` backends. **No `persistence` feature.** `egui_extras 0.31` (`TableBuilder`) for the grid. No `egui_plot` — charts are hand-painted. | `Cargo.toml`, `crates/app/Cargo.toml` |
 | Dialogs | `rfd 0.15` synchronous `FileDialog` (open/save) | `app.rs:444`, `app.rs:855`, `ui/toolbar.rs:115` |
 | Clipboard | egui's `ctx.copy_text` (no extra crate) | `app.rs:1745`, `ui/inspector.rs:66,127` |
 | Parquet/Arrow | `parquet 60` (feature `arrow`), `arrow-array/-schema/-select/-ord 60`, `arrow-cast 60` (value display rules), `calamine` and `rust_xlsxwriter` (reading workbooks, writing `.xlsx`, ADR 0021), `arrow-csv`/`arrow-json`/`arrow-ipc 60` (opening CSV, JSON and Arrow files, Arrow export; ADR 0007), `arrow-array`'s `chrono-tz` feature (named time zones). **No** polars/datafusion/duckdb. | workspace `Cargo.toml` |
@@ -138,7 +138,7 @@ crates/app/src/                (pavi)
 
 ### Cargo features
 
-None. No crate defines `[features]`, there are no optional dependencies, no `build.rs`, no `[profile.*]` overrides, no `.cargo/config.toml`. `clippy.toml` only allows `unwrap`/`expect`/`panic` inside tests; the lint policy itself is `[workspace.lints]` in the root `Cargo.toml`. `--all-features` is therefore identical to a default build. eframe's own defaults are used (glow, x11, wayland, accesskit; `persistence` **off**).
+None. No crate defines `[features]`, there are no optional dependencies, no `build.rs`, no `[profile.*]` overrides, no `.cargo/config.toml`. `clippy.toml` only allows `unwrap`/`expect`/`panic` inside tests; the lint policy itself is `[workspace.lints]` in the root `Cargo.toml`. `--all-features` is therefore identical to a default build. eframe's defaults (glow, x11, wayland, accesskit; `persistence` **off**) plus its `wgpu` feature (ADR 0033).
 
 
 ## 3. Layered architecture

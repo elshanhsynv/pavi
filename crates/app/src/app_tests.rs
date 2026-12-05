@@ -2839,6 +2839,25 @@ fn only_macos_keeps_the_system_window_frame() {
 }
 
 #[test]
+fn draws_with_one_graphics_api_at_a_time_before_opengl() {
+    use crate::app::wgpu_backends_on;
+    use wgpu::Backends;
+    assert_eq!(
+        wgpu_backends_on("windows", None),
+        [Backends::VULKAN, Backends::DX12]
+    );
+    assert_eq!(wgpu_backends_on("macos", None), [Backends::METAL]);
+    for os in ["linux", "freebsd"] {
+        assert_eq!(wgpu_backends_on(os, None), [Backends::VULKAN], "{os}");
+    }
+    // WGPU_BACKEND decides alone.
+    assert_eq!(
+        wgpu_backends_on("windows", Some(Backends::GL)),
+        [Backends::GL]
+    );
+}
+
+#[test]
 fn a_far_jump_in_a_result_skips_rows_in_the_workers() {
     let rows = 100_000_usize;
     let (_directory, source, path) = source(rows);

@@ -237,6 +237,27 @@ fn native_window_frame_on(os: &str) -> bool {
     os == "macos"
 }
 
+/// The graphics APIs wgpu tries to draw the window with, one at a time and
+/// in order (ADR 0033): wgpu loads the drivers of every API it may choose
+/// from, and Vulkan with DirectX 12 cost both. Before OpenGL through glow.
+pub(crate) fn wgpu_backends() -> Vec<wgpu::Backends> {
+    wgpu_backends_on(std::env::consts::OS, wgpu::Backends::from_env())
+}
+
+/// Those `WGPU_BACKEND` names (`chosen`), else Vulkan (Metal on macOS), then
+/// DirectX 12 on Windows, which on the reference laptop took 15 MB more and
+/// started 100 ms later than Vulkan.
+fn wgpu_backends_on(os: &str, chosen: Option<wgpu::Backends>) -> Vec<wgpu::Backends> {
+    if let Some(chosen) = chosen {
+        return vec![chosen];
+    }
+    match os {
+        "macos" => vec![wgpu::Backends::METAL],
+        "windows" => vec![wgpu::Backends::VULKAN, wgpu::Backends::DX12],
+        _ => vec![wgpu::Backends::VULKAN],
+    }
+}
+
 /// An action chosen on a grid column header.
 #[derive(Clone, Debug, PartialEq)]
 enum HeaderAction {

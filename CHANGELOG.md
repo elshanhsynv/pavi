@@ -12,6 +12,7 @@ matches the tag as the GitHub Release notes, so write entries for users.
 
 ### Changed
 - Light charts draw orange, green and lavender a little deeper, so they stay clear on every style's background.
+- The window is drawn with Vulkan, DirectX 12 or Metal instead of OpenGL: scrolling now uses about a quarter of a processor core instead of a whole one, on the computer's built-in graphics. Computers where none of these works keep using OpenGL. PAVI starts about 0.1 s later and uses about 50 MB more memory.
 - An idle window draws one frame per 2-second file-change check instead of four, using less power.
 - A SQL count with a filter (`SELECT COUNT(*) FROM dataset WHERE …`) is counted on all processor cores, like the filter box's count: about 5× faster on large files (27 s to 5.5 s on a billion rows).
 - Scrolling stays smooth while a filter's matches are being counted: the count uses half the processor cores while you scroll or type, and all but two otherwise.

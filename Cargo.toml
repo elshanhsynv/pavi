@@ -44,7 +44,8 @@ arrow-select = "60"
 arrow-ord = "60"
 arrow-row = "60"
 parquet = { version = "60", features = ["arrow"] }
-eframe = "0.31"
+# wgpu draws the window (ADR 0033); glow (OpenGL, a default feature) is the fallback.
+eframe = { version = "0.31", features = ["wgpu"] }
 egui_extras = "0.31"
 rfd = "0.15"
 sqlparser = "0.62"
