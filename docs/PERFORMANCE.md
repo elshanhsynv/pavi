@@ -42,6 +42,7 @@ Each budget is a named constant. Change it in one place and update this table.
 | CLI table preview | 1,000 rows (`--head`), each cell ≤ 1,024 bytes, plus one row number per row under `--filter` | `cli::MAX_HEAD_ROWS`, `value::DEFAULT_CELL_LIMIT` |
 | CLI streamed output (`--format csv/jsonl/parquet/arrow`) | one 4,096-row batch of the projected columns; Parquet also buffers its open row group, as in the app's export. No row limit | `cli::STREAM_BATCH_ROWS` |
 | CLI `--count` with a filter (ADR 0016) | up to 16 threads, each with one reader and one 4,096-row batch of the filter's columns, reading chunks of about 1,048,576 rows; one `u64` per row group per chunk | `cli::MAX_COUNT_THREADS`, `COUNT_CHUNK_ROWS` |
+| SQL `COUNT(*)` with a filter and no `GROUP BY` | counted as a filter's match count: chunks of about 1/8 of the rows per worker (1,048,576 to 67,108,864 rows), on all workers but two at once, each task holding one reader and one batch of the filter's columns; one `u64` per row group per chunk | `pavi_query` `execution::COUNT_FREE_WORKERS`, `COUNT_CHUNKS_PER_WORKER`, `MIN/MAX_COUNT_CHUNK_ROWS` |
 | CLI `--sql` | the query engine's own budgets, as in the app: sort, `GroupBudget`, the join build side (`MAX_JOIN_BUILD_ROWS` / `_BYTES`) and the prepared table (`MAX_PREPARED_BYTES`); one worker pool of `available_parallelism` threads with a 32-task queue. The table holds ≤1,000 result rows | `RuntimeConfig::default()`, ADR 0009, 0011 |
 | CLI `--sort` | the app's sort budget in memory (1,048,576 rows / 128 MB, or the best `offset + head` rows with `--head`), then spill files up to 32 GiB in the temporary folder, deleted when the run ends | `SortBudget::DEFAULT_MAX_*`, `spill::MAX_SPILL_BYTES` |
 | CLI standard input (`-`) | copied to a temporary file, at most 32 GiB (as a remote download); CSV, JSON and Arrow input is then converted as for any file | `cli::files::MAX_STDIN_BYTES`, `MAX_CONVERTED_BYTES` |
@@ -123,6 +124,7 @@ Whole-file jobs, measured the same day (no targets yet; `pavi_bench` doesn't fin
 | Profile every column | `pavi-cli --profile` | 899 ms | 1,552 ms | — |
 | Count a filter the statistics settle (half the file matches) | `pavi-cli --filter "value_int > 5000000000" --count` | — | — | 93 ms |
 | Count a filter that reads every row (text search) | `pavi-cli --filter "label contains zzz" --count` | — | — | 5,631 ms |
+| The same count in SQL | `pavi-cli --sql "SELECT COUNT(*) FROM dataset WHERE label LIKE '%zzz%'"` (5.9 s in the app's SQL view) | — | — | 5.4–5.8 s (27 s before it was counted in chunks) |
 
 Not yet enforced in CI: GitHub runners are too noisy for millisecond targets. Check them with the
 `perf-check` skill before merging changes to reading, the runtime, the query engine or the grid,

@@ -112,20 +112,7 @@ impl MatchCount {
             .max(1);
         let interactive_parallel =
             (runtime.worker_count() / COUNT_INTERACTIVE_SHARE).clamp(1, parallel);
-        let mut chunks = Vec::new();
-        let mut start = 0;
-        let mut rows = 0_u64;
-        for (index, info) in row_groups.iter().enumerate() {
-            rows += info.row_count;
-            if rows >= chunk_rows {
-                chunks.push(start..index + 1);
-                start = index + 1;
-                rows = 0;
-            }
-        }
-        if start < row_groups.len() {
-            chunks.push(start..row_groups.len());
-        }
+        let chunks = source.row_group_chunks(chunk_rows);
         let mut count = Self {
             work: Some(CountWork {
                 runtime,

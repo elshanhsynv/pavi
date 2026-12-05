@@ -645,7 +645,7 @@ fn count_rows(
         return Ok(parquet.row_count());
     };
     let total = parquet.row_count();
-    let chunks = count_chunks(parquet, chunk_rows);
+    let chunks = parquet.row_group_chunks(chunk_rows);
     let threads = thread::available_parallelism()
         .map_or(1, NonZeroUsize::get)
         .clamp(1, MAX_COUNT_THREADS)
@@ -766,26 +766,6 @@ impl Drop for WakeOnDrop<'_> {
 /// Whether `error` is a [`Cancelled`] read.
 fn is_cancel(error: Option<&anyhow::Error>) -> bool {
     error.is_some_and(|error| error.downcast_ref::<Cancelled>().is_some())
-}
-
-/// Consecutive row groups of about `chunk_rows` rows (at least one row group
-/// each), in file order, for [`count_rows`].
-fn count_chunks(parquet: &ParquetSource, chunk_rows: u64) -> Vec<Range<usize>> {
-    let mut chunks = Vec::new();
-    let mut start = 0;
-    let mut rows = 0_u64;
-    for (index, info) in parquet.row_groups().iter().enumerate() {
-        rows += info.row_count;
-        if rows >= chunk_rows {
-            chunks.push(start..index + 1);
-            start = index + 1;
-            rows = 0;
-        }
-    }
-    if start < parquet.row_groups().len() {
-        chunks.push(start..parquet.row_groups().len());
-    }
-    chunks
 }
 
 fn to_usize(value: u64) -> anyhow::Result<usize> {
@@ -1140,10 +1120,10 @@ mod tests {
         let parquet = ParquetSource::open(Path::new(&path)).unwrap();
         // Three row groups (2, 2, 1 rows): chunks of one row group each, or all
         // in one chunk.
-        assert_eq!(count_chunks(&parquet, 1), [0..1, 1..2, 2..3]);
-        assert_eq!(count_chunks(&parquet, 3), [0..2, 2..3]);
+        assert_eq!(parquet.row_group_chunks(1), [0..1, 1..2, 2..3]);
+        assert_eq!(parquet.row_group_chunks(3), [0..2, 2..3]);
         let whole: Range<usize> = 0..3;
-        assert_eq!(count_chunks(&parquet, u64::MAX), [whole]);
+        assert_eq!(parquet.row_group_chunks(u64::MAX), [whole]);
         let progress = Progress::hidden();
         for filter in [
             "id >= 2",

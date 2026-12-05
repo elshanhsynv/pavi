@@ -255,6 +255,18 @@ impl AggregateSpec {
     pub fn group_by(&self) -> &[usize] {
         &self.group_by
     }
+
+    /// Whether it only counts rows: one overall group of `COUNT(*)`s. Its
+    /// result follows from the number of rows, so a filter's matches can be
+    /// counted in parts, on several threads, and added up.
+    pub fn counts_rows_only(&self) -> bool {
+        self.group_by.is_empty()
+            && !self.expressions.is_empty()
+            && self
+                .expressions
+                .iter()
+                .all(|expression| *expression == AggregateExpr::count_all())
+    }
 }
 
 /// Bound on retained grouped aggregate state.
@@ -310,5 +322,32 @@ mod tests {
         assert!(AggregateSpec::grouped_by(vec![0], []).is_ok());
         assert!(GroupBudget::new(0, 1).is_err());
         assert!(GroupBudget::new(1, 0).is_err());
+    }
+
+    #[test]
+    fn only_overall_row_counts_follow_from_a_row_count() {
+        let count_all = AggregateExpr::count_all();
+        assert!(AggregateSpec::new([count_all]).unwrap().counts_rows_only());
+        assert!(
+            AggregateSpec::new([count_all, count_all])
+                .unwrap()
+                .counts_rows_only()
+        );
+        // A column's count skips its nulls; a group needs its rows.
+        assert!(
+            !AggregateSpec::new([AggregateExpr::count(0)])
+                .unwrap()
+                .counts_rows_only()
+        );
+        assert!(
+            !AggregateSpec::new([count_all, AggregateExpr::sum(0)])
+                .unwrap()
+                .counts_rows_only()
+        );
+        assert!(
+            !AggregateSpec::grouped(0, [count_all])
+                .unwrap()
+                .counts_rows_only()
+        );
     }
 }
