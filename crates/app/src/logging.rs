@@ -38,7 +38,9 @@ pub(crate) fn log_dir() -> PathBuf {
 }
 
 /// Writes log records to `pavi.log`: PAVI's own from `info` up, other crates'
-/// (eframe, the graphics backend) from `warn` up.
+/// (eframe, the window) from `warn` up, and wgpu's only errors: its drivers
+/// warn about every start (present modes they don't know, missing optional
+/// features), which would fill the log.
 struct FileLogger {
     dir: PathBuf,
     file: Mutex<Option<File>>,
@@ -86,6 +88,8 @@ impl log::Log for FileLogger {
     fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
         let floor = if is_ours(metadata.target()) {
             log::Level::Info
+        } else if metadata.target().starts_with("wgpu") {
+            log::Level::Error
         } else {
             log::Level::Warn
         };
@@ -279,11 +283,19 @@ mod tests {
         };
         record("pavi::app", log::Level::Info, "opened a file");
         record("wgpu_core", log::Level::Info, "adapter chatter");
+        record(
+            "wgpu_hal::vulkan::conv",
+            log::Level::Warn,
+            "unknown present mode",
+        );
+        record("wgpu_core::device", log::Level::Error, "device lost");
         record("eframe", log::Level::Warn, "no GPU");
         record("pavi::app", log::Level::Debug, "noise");
         let text = fs::read_to_string(directory.path().join(LOG_FILE)).unwrap();
         assert!(text.contains("INFO  pavi::app: opened a file"));
         assert!(text.contains("WARN  eframe: no GPU"));
+        assert!(text.contains("ERROR wgpu_core::device: device lost"));
+        assert!(!text.contains("unknown present mode"));
         assert!(!text.contains("adapter chatter") && !text.contains("noise"));
     }
 

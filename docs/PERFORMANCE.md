@@ -101,8 +101,9 @@ sub-frame operations aren't held to timer noise. A change that breaks a target n
 | Jump to the last page | bench `large_jump_ms` | 1 ms | 1 ms | 8 ms | < 50 ms |
 | First batch of a `LIMIT` query | bench `query_first_batch_ms` | 3 ms | 2 ms | 6 ms | < 50 ms |
 | Scroll 8 pages (32,768 rows) | bench `sequential_scroll_ms` | 33 ms | 17 ms | 55 ms | < 220 ms |
-| App start to the visible window, file given on the command line | `Start-Process` until a window titled `PAVI` exists (re-measured 2026-12-05). The process's first window, `MainWindowHandle`, is an untitled helper that appears at 33–49 ms; timing it misses ~100 ms | 140 ms | 134 ms | 134 ms | < 300 ms |
-| App memory after loading a file | working set 5 s after start | 107 MB | 106 MB | 115 MB | < 200 MB |
+| App start to the visible window, file given on the command line | `Start-Process` until a window titled `PAVI` exists (re-measured 2026-12-05). The process's first window, `MainWindowHandle`, is an untitled helper that appears at 33–49 ms; timing it misses ~200 ms. Drawn with wgpu on Vulkan (ADR 0033); with OpenGL it was 140 / 134 / 134 ms | 242 ms | 233 ms | 222 ms | < 300 ms |
+| App memory after loading a file | working set 5 s after start (re-measured 2026-12-05, wgpu on Vulkan; 113 / 113 / 121 MB with OpenGL) | 162 MB | 163 MB | 170 MB | < 200 MB |
+| UI thread while scrolling (mouse wheel, 144 Hz screen, 6 s) | thread CPU time of the window's thread, dummy_5m (2026-12-05) | — | 25–30% of a core (98–100% with OpenGL, whose driver spins while it waits for the screen; ADR 0033) | — | — |
 | CLI open + 1,000-row preview (includes process start) | PowerShell `Measure-Command` (re-measured 2026-12-05). Timing from Git Bash adds ~50–60 ms of its own process spawn (`whoami.exe` takes ~70 ms there) | 30 ms | 24 ms | 48 ms | < 400 ms |
 | Full scan: filter matching nothing on a text column | `pavi-cli --filter "category contains zzz"` | — | 318 ms | — | < 800 ms (≥ 6M rows/s) |
 | Lookup in a column sorted within row groups (page index, ADR 0014) | `pavi-cli --filter "user_id == 123" --count` | — | — | 394 ms (2,126 ms before ADR 0016, 15,354 ms before ADR 0014) | < 3,200 ms |

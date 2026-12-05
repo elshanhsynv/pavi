@@ -22,6 +22,10 @@ parquet_reader.workspace = true
 pavi_runtime.workspace = true
 pavi_query.workspace = true
 parquet.workspace = true
+# eframe's wgpu, to add the backends egui-wgpu leaves out (ADR 0033): Metal,
+# without which macOS has none, and DirectX 12 for Windows computers without
+# Vulkan. The same version eframe uses.
+wgpu = { version = "24", default-features = false, features = ["dx12", "metal"] }
 # The log file's facade; already in the tree through eframe, whose warnings
 # (graphics, window) then land in the same log.
 log = "0.4"

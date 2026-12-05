@@ -51,9 +51,10 @@ Export writes CSV, Parquet, JSON Lines (`.jsonl`), Arrow IPC file format (`.arro
 - No `cfg(target_os)` anywhere. The few platform differences are decided at run time from `std::env::consts::OS` by small functions that take the OS name, so every platform's branch is tested on any machine:
   - Session folder (`session::session_dir`): `%LOCALAPPDATA%\PAVI` on Windows, `~/Library/Application Support/PAVI` on macOS, `$XDG_STATE_HOME/pavi` or `~/.local/state/pavi` on Linux and the BSDs; the temp folder when none of these can be found.
   - Fallback text font (`theme::font_files`), behind the built-in Inter for the characters Inter lacks: Segoe UI on Windows, Arial on macOS, Noto Sans or DejaVu Sans on Linux; egui's built-in fonts after that.
+  - Graphics API (`app::wgpu_backends`, ADR 0033): wgpu on Vulkan, then DirectX 12 on Windows; Metal on macOS; Vulkan elsewhere; then OpenGL through glow.
   - Window frame (`app::native_window_frame`): decorations are disabled except on macOS. Elsewhere the top bar is the drag area and draws its own minimize/maximize/close controls (`show_top_bar`, `window_controls` in `ui/toolbar.rs`), and `window_resize_handles` puts drag strips on the edges and corners that send `ViewportCommand::BeginResize`. winit doesn't support that command on macOS, so there the system title bar and border stay.
 - Builds and tests run on Windows, Ubuntu and macOS in CI. The app's window has not been checked by hand on macOS.
 - Native dialogs: `rfd` (synchronous). Clipboard: egui/winit.
 
 ## unsafe / FFI
-None in workspace code. Native code exists only transitively (zstd-sys, OpenGL via glow, OS dialogs via rfd).
+None in workspace code. Native code exists only transitively (zstd-sys, Vulkan, DirectX 12 or Metal via wgpu and OpenGL via glow, OS dialogs via rfd).
