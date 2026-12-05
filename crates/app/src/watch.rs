@@ -14,6 +14,12 @@ pub(crate) const CHANGE_CHECK_INTERVAL: Duration = Duration::from_secs(2);
 /// How soon a check in flight is looked at again; it takes a `stat` per file.
 const CHECK_POLL: Duration = Duration::from_millis(100);
 
+/// A check due within this long is sent now. egui wakes the frame loop a
+/// little before the time asked for (it allows for drawing the frame), and
+/// waiting out the rest drew three more frames every interval of an idle
+/// window, each asking to wake again a few milliseconds later.
+const CHECK_EARLY: Duration = Duration::from_millis(50);
+
 /// A tab's checks for changes on disk.
 #[derive(Default)]
 pub(crate) struct FileWatch {
@@ -67,7 +73,7 @@ impl PaviApp {
         let due = self.file_watch.last.map_or(Duration::ZERO, |last| {
             CHANGE_CHECK_INTERVAL.saturating_sub(now.saturating_duration_since(last))
         });
-        if !due.is_zero() {
+        if due > CHECK_EARLY {
             return Some(due);
         }
         let runtime = self.runtime.as_ref()?;

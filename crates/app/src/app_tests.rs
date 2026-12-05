@@ -3728,6 +3728,40 @@ fn a_page_of_a_changed_file_is_not_read_again_every_frame() {
 }
 
 #[test]
+fn an_idle_window_wakes_once_per_change_check() {
+    let (_directory, source, path) = source(10);
+    let mut app = make_app(source, path);
+    let start = Instant::now();
+    assert_eq!(
+        app.poll_file_watch(start),
+        Some(watch::CHANGE_CHECK_INTERVAL)
+    );
+    while !app.file_watch.is_idle() {
+        app.poll_file_watch(start);
+        thread::sleep(Duration::from_millis(1));
+    }
+    // Woken a frame early, the check is sent at once and the next wake is
+    // a whole interval away, not a few milliseconds.
+    let early = start + watch::CHANGE_CHECK_INTERVAL - Duration::from_millis(14);
+    assert_eq!(
+        app.poll_file_watch(early),
+        Some(watch::CHANGE_CHECK_INTERVAL)
+    );
+    assert!(!app.file_watch.is_idle());
+    // Halfway through an interval it waits for the rest.
+    while !app.file_watch.is_idle() {
+        app.poll_file_watch(early);
+        thread::sleep(Duration::from_millis(1));
+    }
+    let halfway = early + watch::CHANGE_CHECK_INTERVAL / 2;
+    assert_eq!(
+        app.poll_file_watch(halfway),
+        Some(watch::CHANGE_CHECK_INTERVAL / 2)
+    );
+    assert!(app.file_watch.is_idle());
+}
+
+#[test]
 fn a_change_check_of_a_file_no_longer_shown_is_dropped() {
     let (_other_directory, other, other_path) = source(20);
     let (_directory, source, path) = source(10);
