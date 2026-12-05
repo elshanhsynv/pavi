@@ -1446,6 +1446,24 @@ impl ParquetSource {
         groups.finish()
     }
 
+    /// The result of `aggregate`, which only counts rows
+    /// ([`AggregateSpec::counts_rows_only`]), over `rows` rows: what
+    /// [`Self::read_aggregated`] gives when `rows` rows pass its filter.
+    pub fn counted_rows_result(
+        &self,
+        aggregate: &AggregateSpec,
+        budget: GroupBudget,
+        rows: u64,
+    ) -> Result<RecordBatch> {
+        self.validate_aggregate(aggregate)?;
+        if !aggregate.counts_rows_only() {
+            bail!("only COUNT(*) without GROUP BY follows from a row count");
+        }
+        let mut groups = GroupCollector::new(aggregate, &self.dataset_metadata.schema, budget)?;
+        groups.update_count_all(rows)?;
+        groups.finish()
+    }
+
     pub fn validate_aggregate(&self, aggregate: &AggregateSpec) -> Result<()> {
         check_aggregate(&self.dataset_metadata.schema, aggregate)
     }

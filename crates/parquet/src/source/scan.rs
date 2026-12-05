@@ -466,6 +466,29 @@ impl ParquetSource {
         self.count_matches_in_row_groups(filter, 0..self.row_groups().len(), checkpoint)
     }
 
+    /// The row groups cut into runs of consecutive row groups of about
+    /// `chunk_rows` rows (at least one row group each), in file order: the
+    /// parts of a count that [`Self::count_matches_in_row_groups`] counts on
+    /// several threads at once.
+    pub fn row_group_chunks(&self, chunk_rows: u64) -> Vec<Range<usize>> {
+        let row_groups = self.row_groups();
+        let mut chunks = Vec::new();
+        let mut start = 0;
+        let mut rows = 0_u64;
+        for (index, info) in row_groups.iter().enumerate() {
+            rows += info.row_count;
+            if rows >= chunk_rows {
+                chunks.push(start..index + 1);
+                start = index + 1;
+                rows = 0;
+            }
+        }
+        if start < row_groups.len() {
+            chunks.push(start..row_groups.len());
+        }
+        chunks
+    }
+
     /// [`Self::count_matches_by_row_group`] for the row groups in `range` only:
     /// the other entries are 0. Disjoint ranges can be counted on separate
     /// threads and the counts added up.
