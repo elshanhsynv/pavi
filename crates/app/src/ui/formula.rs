@@ -82,13 +82,14 @@ impl PaviApp {
         let Some(dataset) = &self.dataset else {
             return;
         };
-        match crate::formula::sql(
+        match crate::formula::sql_showing(
             &last.name,
             &last.formula,
             &dataset.column_names,
             &keep,
             stack.filter.as_deref(),
             &stack.order,
+            &stack.shown,
         ) {
             Ok(sql) => {
                 keep.push(last);
@@ -96,6 +97,7 @@ impl PaviApp {
                     columns: keep,
                     filter: stack.filter,
                     order: stack.order,
+                    shown: stack.shown,
                     view: stack.view,
                     written: sql.clone(),
                 });
@@ -128,22 +130,37 @@ impl PaviApp {
                 return;
             }
         };
-        let (filter, order) = match &self.formula.stack {
-            Some(stack) => (stack.filter.clone(), stack.order.clone()),
-            None => (self.active_filter().and_then(filter_sql), self.sort_order()),
+        let (filter, order, shown) = match &self.formula.stack {
+            Some(stack) => (
+                stack.filter.clone(),
+                stack.order.clone(),
+                stack.shown.clone(),
+            ),
+            None => (
+                self.active_filter().and_then(filter_sql),
+                self.sort_order(),
+                // The grid's visible columns, in its order: hidden ones stay hidden.
+                self.column_layout
+                    .visible()
+                    .iter()
+                    .filter_map(|&source| columns.get(source).cloned())
+                    .collect(),
+            ),
         };
-        match crate::formula::sql(
+        match crate::formula::sql_showing(
             &self.formula.name,
             &self.formula.formula,
             &columns,
             self.formula.added(),
             filter.as_deref(),
             &order,
+            &shown,
         ) {
             Ok(sql) => {
                 let first = self.formula.stack.is_none();
                 let view = if first { self.grid_view() } else { None };
-                self.formula.record(data_type, filter, order, sql.clone());
+                self.formula
+                    .record(data_type, filter, order, shown, sql.clone());
                 if first && let Some(stack) = &mut self.formula.stack {
                     stack.view = view;
                 }

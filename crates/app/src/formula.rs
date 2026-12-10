@@ -107,6 +107,9 @@ pub struct Stack {
     /// The grid's filter (as SQL) and order when the first was added.
     pub filter: Option<String>,
     pub order: Vec<(String, SortDirection)>,
+    /// The file's columns the grid showed then, in its order: the result
+    /// shows these, not the hidden ones.
+    pub shown: Vec<String>,
     /// The grid's view when the first was added: what taking them all away
     /// shows again.
     pub view: Option<crate::session::GridView>,
@@ -173,12 +176,14 @@ impl FormulaState {
     }
 
     /// Takes in the column just added, giving `data_type`, by the query
-    /// `written`; the first one keeps the grid's `filter` and `order`.
+    /// `written`; the first one keeps the grid's `filter`, `order` and
+    /// `shown` columns.
     pub fn record(
         &mut self,
         data_type: DataType,
         filter: Option<String>,
         order: Vec<(String, SortDirection)>,
+        shown: Vec<String>,
         written: String,
     ) {
         let column = AddedColumn {
@@ -189,6 +194,7 @@ impl FormulaState {
         let stack = self.stack.get_or_insert_with(|| Stack {
             filter,
             order,
+            shown,
             ..Stack::default()
         });
         stack.columns.push(column);
@@ -227,6 +233,7 @@ pub fn type_words(data_type: &DataType) -> String {
 /// `formula` as `name`, through the grid's `filter` (as SQL) and in its
 /// `order`. Each added column is a `WITH` step, so a formula can use those
 /// before it.
+#[cfg(test)]
 pub fn sql(
     name: &str,
     formula: &str,
@@ -234,6 +241,22 @@ pub fn sql(
     added: &[AddedColumn],
     filter: Option<&str>,
     order: &[(String, SortDirection)],
+) -> Result<String> {
+    sql_showing(name, formula, columns, added, filter, order, columns)
+}
+
+/// As `sql`, but the result shows only `shown` of the file's columns, in
+/// that order (the grid's visible columns), before the added ones. The
+/// steps before it keep every column, so a formula can still use a hidden
+/// one, and the grid's order can still sort by it.
+pub fn sql_showing(
+    name: &str,
+    formula: &str,
+    columns: &[String],
+    added: &[AddedColumn],
+    filter: Option<&str>,
+    order: &[(String, SortDirection)],
+    shown_columns: &[String],
 ) -> Result<String> {
     let name = name.trim();
     if name.is_empty() {
@@ -263,10 +286,23 @@ pub fn sql(
         .iter()
         .map(|column| (column.name.as_str(), column.formula.as_str()))
         .chain(std::iter::once((name, formula)));
+    let steps = steps.collect::<Vec<_>>();
+    let last_step = steps.len() - 1;
     let mut shown = columns.to_vec();
     let mut bodies = Vec::new();
-    for (index, (step_name, step_formula)) in steps.enumerate() {
-        let mut items = shown
+    for (index, (step_name, step_formula)) in steps.into_iter().enumerate() {
+        // The last step is the result: the grid's shown columns, then those
+        // added. Earlier steps carry every column on.
+        let listed = if index == last_step && !shown_columns.is_empty() {
+            shown_columns
+                .iter()
+                .chain(shown.get(columns.len()..).unwrap_or_default())
+                .cloned()
+                .collect::<Vec<_>>()
+        } else {
+            shown.clone()
+        };
+        let mut items = listed
             .iter()
             .map(|column| quoted(column))
             .collect::<Vec<_>>();
@@ -404,6 +440,54 @@ mod tests {
     }
 
     #[test]
+    fn leaves_hidden_columns_out_of_the_result_but_not_the_steps() {
+        let columns = ["price".to_owned(), "qty".to_owned(), "note".to_owned()];
+        // The grid hides qty and shows note before price.
+        let shown = ["note".to_owned(), "price".to_owned()];
+        let order = [("qty".to_owned(), SortDirection::Ascending)];
+        let first =
+            sql_showing("Total", "price * qty", &columns, &[], None, &order, &shown).unwrap();
+        assert_eq!(
+            first,
+            [
+                r#"SELECT "note","#,
+                r#"       "price","#,
+                r#"       (price * qty) AS "Total""#,
+                "FROM dataset",
+                r#"ORDER BY "qty""#,
+            ]
+            .join("\n")
+        );
+        // A second column: the first step keeps qty for it.
+        let added = [AddedColumn {
+            name: "Total".to_owned(),
+            formula: "price * qty".to_owned(),
+            data_type: DataType::Float64,
+        }];
+        let second =
+            sql_showing("Per", "Total / qty", &columns, &added, None, &order, &shown).unwrap();
+        assert_eq!(
+            second,
+            [
+                "WITH added_1 AS (",
+                r#"SELECT "price","#,
+                r#"       "qty","#,
+                r#"       "note","#,
+                r#"       (price * qty) AS "Total""#,
+                "FROM dataset",
+                ")",
+                r#"SELECT "note","#,
+                r#"       "price","#,
+                r#"       "Total","#,
+                r#"       (Total / qty) AS "Per""#,
+                "FROM added_1",
+                r#"ORDER BY "qty""#,
+            ]
+            .join("\n")
+        );
+    }
+
+    #[test]
     fn stacks_added_columns_as_with_steps() {
         let columns = ["price".to_owned(), "qty".to_owned()];
         let schema = Schema::new(vec![
@@ -426,7 +510,13 @@ mod tests {
         .unwrap();
         let order = vec![("qty".to_owned(), SortDirection::Descending)];
         let data_type = state.check(&schema).unwrap();
-        state.record(data_type, Some("qty > 1".to_owned()), order.clone(), first);
+        state.record(
+            data_type,
+            Some("qty > 1".to_owned()),
+            order.clone(),
+            columns.to_vec(),
+            first,
+        );
         // The next formula can use the column added before, and only then.
         state.name = "Big".to_owned();
         state.formula = "Total > 100".to_owned();

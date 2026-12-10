@@ -91,7 +91,7 @@ Reuse these before writing a new control. A new shared control goes in `widgets.
 
 ## Layout
 
-- **Top bar** (`ui/toolbar.rs`), left to right: logo, file menu, Grid / SQL / Chart switch, filter box, View, Analyze, Export, Inspector toggle, main menu (☰), window buttons. Each control has one job, and each menu holds one kind of thing:
+- **Top bar** (`ui/toolbar.rs`), left to right: logo, file menu, Grid / SQL / Chart switch, filter box (always just right of the switch, up to 620 px wide; a wider window leaves the free space on its right), View, Analyze, Export, Inspector toggle, main menu (☰), window buttons. Each control has one job, and each menu holds one kind of thing:
   - **File menu**: files only. Path box for a file or folder path or an `https`/`s3`/`gs`/`az` URL, Open file, Open folder, Open with import options, New tab, Reload from disk, Copy path, recent files and folders with Clear recent files.
   - **View** (`view_menu`): how this table is shown, in one popup of three pages picked by a segmented switch at its top (the page is remembered while the app runs): **Sort** (Back to file order, then the columns), **Columns** (show types, pin header, find, show/hide, reorder, width, fit, reset) and **Steps** (below). The button is drawn selected while the table is sorted, and its tooltip names the sort.
   - **Analyze** (`analyze_menu`): tools that make something new from the data: Summarize…, Chart… (switches to the Chart view), Add a column…, Profile all columns, and Compare with another tab… when more than one tab is open.

@@ -27,6 +27,11 @@ matches the tag as the GitHub Release notes, so write entries for users.
 - A SQL count with a filter (`SELECT COUNT(*) FROM dataset WHERE …`) is counted on all processor cores, like the filter box's count: about 5× faster on large files (27 s to 5.5 s on a billion rows).
 - Scrolling stays smooth while a filter's matches are being counted: the count uses half the processor cores while you scroll or type, and all but two otherwise.
 
+### Fixed
+- Changing or clearing the filter keeps the sort instead of going back to file order.
+- Adding a column with a formula keeps hidden columns hidden in the result, in the grid's column order; a formula and the sort can still use a hidden column.
+- In a maximized or wide window the filter box stays beside the Grid / SQL / Chart switch instead of moving right.
+
 ### Security
 - Updated the JSON library (`serde_json`) to 1.0.157 for RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659: a crafted, deeply nested `.json` or `.jsonl` file could make PAVI or `pavi-cli` crash while working out its columns. `serde` 1.0.229, which was withdrawn from crates.io, is replaced by 1.0.230.
 - Updated the Excel and OpenDocument reader (`calamine`) to 0.39 for RUSTSEC-2026-0628: a crafted `.xls`, `.xlsb` or `.ods` file could make PAVI crash or run out of memory when opened.

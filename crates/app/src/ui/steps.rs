@@ -241,10 +241,9 @@ impl PaviApp {
                 self.show_file_rows();
             } else {
                 self.filter_input.clone_from(&view.filter);
-                self.apply_filter();
-                if self.filter_error.is_some() {
-                    return missing.len();
-                }
+                // The view's own sort, in the same scan; none means file order.
+                self.apply_filter_sorted(keys);
+                return missing.len();
             }
             if !keys.is_empty() {
                 self.apply_sort(keys);
