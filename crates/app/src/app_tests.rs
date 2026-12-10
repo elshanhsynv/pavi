@@ -4848,6 +4848,56 @@ fn added_columns_build_on_each_other() {
 }
 
 #[test]
+fn chips_show_the_view_and_take_added_columns_away() {
+    let (_directory, source, path) = sales();
+    let mut app = make_app(source, path);
+    let chips = |app: &PaviApp| {
+        app.view_chips()
+            .into_iter()
+            .map(|chip| chip.text)
+            .collect::<Vec<_>>()
+    };
+    assert!(chips(&app).is_empty());
+    app.filter_input = "amount >= 90".to_owned();
+    app.apply_filter();
+    poll_until_idle(&mut app);
+    app.apply_sort(vec![SortSpec::new(
+        2,
+        SortDirection::Descending,
+        NullOrder::Last,
+    )]);
+    poll_until_idle(&mut app);
+    assert_eq!(chips(&app), ["amount >= 90", "Sorted by amount descending"]);
+
+    let add = |app: &mut PaviApp, name: &str, formula: &str| {
+        app.open_formula(None);
+        app.formula.name = name.to_owned();
+        app.formula.formula = formula.to_owned();
+        app.run_formula();
+        poll_until_idle(app);
+        assert_eq!(app.sql_error, None, "{}", app.sql_input);
+    };
+    add(&mut app, "Double", "amount * 2");
+    add(&mut app, "Big", "IF(Double > 190, 'yes', 'no')");
+    // A SQL result has no filter or sort of the grid's: only the columns added.
+    assert_eq!(chips(&app), ["Double", "Big"]);
+
+    // The × on the last one writes the query again without it.
+    app.drop_added_columns(1);
+    poll_until_idle(&mut app);
+    assert_eq!(chips(&app), ["Double"]);
+    assert!(!app.sql_input.starts_with("WITH"), "{}", app.sql_input);
+    assert_eq!(grid_rows(&app)[0], "2024-04-09,null,99,198");
+
+    // Without any left, the grid's own view is back.
+    app.drop_added_columns(0);
+    poll_until_idle(&mut app);
+    assert_eq!(app.workspace, Workspace::Grid);
+    assert!(app.formula.stack.is_none());
+    assert_eq!(chips(&app), ["amount >= 90", "Sorted by amount descending"]);
+}
+
+#[test]
 fn a_saved_views_rows_say_which_view_they_are() {
     let (_directory, source, path) = sales();
     let mut app = make_app(source, path);

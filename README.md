@@ -31,7 +31,7 @@ Download the archive for your system from the [latest release](https://github.co
 - Dark and light themes (or follow the system), four styles (GNOME, Sepia, Ocean and High contrast) and a choice of accent colour.
 
 **Filter, sort and shape**
-- Filters with `AND` / `OR`, `IN`, `BETWEEN`, `LIKE`, `starts with`, `ends with`, `IS NULL` and `* contains` (any column). Build them by clicking: tick values, give a range or a period such as "Last 30 days", then remove parts as chips.
+- Filters with `AND` / `OR`, `IN`, `BETWEEN`, `LIKE`, `starts with`, `ends with`, `IS NULL` and `* contains` (any column). Build them by clicking: tick values, give a range or a period such as "Last 30 days", then remove parts as chips. The sort, hidden columns and added columns show as chips too, each with a × that takes it away.
 - Sort by up to 8 columns, on files of any size (large sorts spill to temporary files). Filtered scans skip pages and row groups using statistics, page indexes and bloom filters.
 - Add columns with formulas, checked as you type. Summaries and pivots without SQL, written out as SQL you can edit.
 - Undo and redo, a Steps list (in the View menu) that shows what the view applies, and views saved by name that apply to any file with the same columns.

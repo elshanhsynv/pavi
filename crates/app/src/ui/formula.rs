@@ -62,6 +62,57 @@ impl PaviApp {
         }
     }
 
+    /// Takes away the added columns from `from` on: a chip's ×. Without any
+    /// left, the grid shows its own view again; else the query is written
+    /// again for those kept, in the filter and order they were added in.
+    pub(in crate::app) fn drop_added_columns(&mut self, from: usize) {
+        let Some(stack) = self.formula.stack.take() else {
+            return;
+        };
+        let mut keep = stack.columns.get(..from).unwrap_or_default().to_vec();
+        let Some(last) = keep.pop() else {
+            self.workspace = Workspace::Grid;
+            match &stack.view {
+                Some(view) => {
+                    self.apply_grid_view(view);
+                    self.status = "Took the added columns away".to_owned();
+                }
+                None => self.undo_view(),
+            }
+            return;
+        };
+        let Some(dataset) = &self.dataset else {
+            return;
+        };
+        match crate::formula::sql(
+            &last.name,
+            &last.formula,
+            &dataset.column_names,
+            &keep,
+            stack.filter.as_deref(),
+            &stack.order,
+        ) {
+            Ok(sql) => {
+                keep.push(last);
+                self.formula.stack = Some(crate::formula::Stack {
+                    columns: keep,
+                    filter: stack.filter,
+                    order: stack.order,
+                    view: stack.view,
+                    written: sql.clone(),
+                });
+                self.sql_input = sql;
+                self.sql_completion = None;
+                self.run_sql();
+                self.status = "Took an added column away".to_owned();
+            }
+            Err(error) => {
+                self.formula.stack = Some(stack);
+                self.status = format!("Could not take the column away: {error:#}");
+            }
+        }
+    }
+
     /// Writes the formula as SQL into the editor and runs it: on the columns
     /// added before, if the grid still shows them, else through the grid's
     /// filter and in the grid's order.
@@ -92,7 +143,12 @@ impl PaviApp {
             &order,
         ) {
             Ok(sql) => {
+                let first = self.formula.stack.is_none();
+                let view = if first { self.grid_view() } else { None };
                 self.formula.record(data_type, filter, order, sql.clone());
+                if first && let Some(stack) = &mut self.formula.stack {
+                    stack.view = view;
+                }
                 self.formula.visible = false;
                 self.formula.error = None;
                 self.formula.name.clear();

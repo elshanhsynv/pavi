@@ -1,5 +1,6 @@
-//! Point-and-click filters (ADR 0027): the column filter dialog, the chips
-//! that show the filter's parts, and filtering by a profile's value.
+//! Point-and-click filters (ADR 0027): the column filter dialog, taking a
+//! part out of the filter, and filtering by a profile's value. The chips
+//! that show the filter's parts are drawn by `ui/chips.rs`.
 
 use super::super::*;
 use super::{
@@ -9,7 +10,7 @@ use super::{
 };
 use crate::column_filter::{
     ColumnFilter, ColumnKind, DatePreset, EMPTY_VALUE, MAX_LISTED_VALUES, TextTest, ValueList,
-    conjuncts, count_values_plan, single_column, split, without_part,
+    count_values_plan, split, without_part,
 };
 
 /// Width of the column filter dialog.
@@ -18,10 +19,6 @@ const DIALOG_WIDTH: f32 = 380.0;
 const VALUE_LIST_HEIGHT: f32 = 220.0;
 /// Width of a bound or text box.
 const BOX_WIDTH: f32 = 130.0;
-/// Height of a chip, and of the filter mark before the chips.
-const CHIP_HEIGHT: f32 = 20.0;
-/// Characters of a filter part shown on its chip; the tooltip has the rest.
-const CHIP_CHARS: usize = 48;
 
 impl PaviApp {
     /// Opens the filter dialog for a source column and starts counting its
@@ -173,57 +170,6 @@ impl PaviApp {
         self.active_filter()
             .map(crate::column_filter::columns_of)
             .unwrap_or_default()
-    }
-
-    /// One chip per part of the filter (its top-level `AND`), each with a ×
-    /// that takes it out; a chip on one column opens that column's dialog.
-    pub(in crate::app) fn show_filter_chips(&mut self, ui: &mut egui::Ui) {
-        let Some(active) = self.active_filter().cloned() else {
-            return;
-        };
-        let parts = conjuncts(&active);
-        let mut remove = None;
-        let mut open = None;
-        egui::Frame::new()
-            .fill(theme::panel())
-            .inner_margin(Spacing::Sm.margin())
-            .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = Spacing::Sm.vec(Spacing::Xs);
-                    let (mark, _) =
-                        ui.allocate_exact_size(egui::vec2(18.0, CHIP_HEIGHT), egui::Sense::hover());
-                    widgets::icon(ui, mark.center(), Icon::Filter, theme::accent());
-                    for (index, part) in parts.iter().enumerate() {
-                        let text = part.to_string();
-                        let (clicked, closed) = chip(ui, &text);
-                        if closed {
-                            remove = Some(index);
-                        } else if clicked {
-                            open = single_column(part);
-                        }
-                    }
-                    if parts.len() > 1
-                        && widgets::tool_button(ui, None, "Clear all", false)
-                            .on_hover_text("Show every row")
-                            .clicked()
-                    {
-                        remove = Some(usize::MAX);
-                    }
-                });
-            });
-        match remove {
-            Some(usize::MAX) => self.set_filter(None),
-            Some(index) => self.remove_filter_part(index),
-            None => {}
-        }
-        if let Some(column) = open
-            && let Some(source) = self
-                .dataset
-                .as_ref()
-                .and_then(|dataset| dataset.column_names.iter().position(|name| *name == column))
-        {
-            self.open_column_filter(source);
-        }
     }
 
     pub(in crate::app) fn show_column_filter_window(&mut self, ctx: &egui::Context) {
@@ -422,44 +368,6 @@ fn bounds(ui: &mut egui::Ui, dialog: &mut ColumnFilter, hint: &str) {
                 .hint_text(hint),
         );
     });
-}
-
-/// A rounded chip with the text and a ×. Gives whether the text was clicked,
-/// and whether the × was.
-fn chip(ui: &mut egui::Ui, text: &str) -> (bool, bool) {
-    let shown = if text.chars().count() > CHIP_CHARS {
-        format!("{}…", text.chars().take(CHIP_CHARS).collect::<String>())
-    } else {
-        text.to_owned()
-    };
-    let mut clicked = false;
-    let mut closed = false;
-    egui::Frame::new()
-        .fill(theme::hover())
-        .corner_radius(theme::CONTROL_HEIGHT / 2.0)
-        .inner_margin(egui::Margin::symmetric(10, 2))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = Spacing::Xs.px();
-                clicked = ui
-                    .add(
-                        egui::Label::new(RichText::new(shown).font(theme::small()))
-                            .sense(egui::Sense::click()),
-                    )
-                    .on_hover_text(format!("{text}\nClick to change it"))
-                    .clicked();
-                closed = ui
-                    .add(
-                        egui::Label::new(
-                            RichText::new("×").font(theme::body()).color(theme::muted()),
-                        )
-                        .sense(egui::Sense::click()),
-                    )
-                    .on_hover_text("Take this out of the filter")
-                    .clicked();
-            });
-        });
-    (clicked, closed)
 }
 
 fn caption(ui: &mut egui::Ui, text: &str) {

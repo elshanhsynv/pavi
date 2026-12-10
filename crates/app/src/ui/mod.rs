@@ -1,4 +1,5 @@
 pub mod charts;
+pub mod chips;
 pub mod column_filter;
 pub mod compare;
 pub mod file_profile;
