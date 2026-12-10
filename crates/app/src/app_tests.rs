@@ -3615,6 +3615,101 @@ fn zoom_is_restored_bounded_and_saved() {
 }
 
 #[test]
+fn column_menu_keeps_seven_rows_and_the_rest_in_submenus() {
+    let (_directory, source, path) = source(4);
+    let mut app = make_app(source, path);
+    app.request_page(0);
+    poll_until_page_loaded(&mut app, 0);
+    let ctx = egui::Context::default();
+    ui::theme::apply(&ctx);
+    let mut time = 0.0;
+    let mut render = |app: &mut PaviApp, events: Vec<egui::Event>| {
+        time += 0.1;
+        ctx.run(grid_frame(time, events), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.show_grid(ui));
+        })
+    };
+    let texts = |output: &egui::FullOutput| {
+        output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some((
+                    text.galley.job.text.clone(),
+                    text.pos + text.galley.size() / 2.0,
+                )),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let at = |output: &egui::FullOutput, label: &str| {
+        texts(output)
+            .into_iter()
+            .rev()
+            .find_map(|(text, position)| (text == label).then_some(position))
+            .unwrap_or_else(|| panic!("Missing: {label}"))
+    };
+    let click = |position: egui::Pos2, button: egui::PointerButton| {
+        vec![
+            egui::Event::PointerMoved(position),
+            egui::Event::PointerButton {
+                pos: position,
+                button,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::PointerButton {
+                pos: position,
+                button,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]
+    };
+
+    let output = render(&mut app, vec![]);
+    render(
+        &mut app,
+        click(at(&output, "id"), egui::PointerButton::Secondary),
+    );
+    let output = render(&mut app, vec![]);
+    let shown = texts(&output)
+        .into_iter()
+        .map(|(text, _)| text)
+        .collect::<Vec<_>>();
+    for row in [
+        "Sort ascending",
+        "Sort descending",
+        "Filter…",
+        "Analyze",
+        "Number format",
+        "Hide column",
+        "Column",
+    ] {
+        assert!(shown.iter().any(|text| text == row), "{row} is a row");
+    }
+    for inside in ["Profile column", "Count values", "Fit width", "Copy name"] {
+        assert!(
+            !shown.iter().any(|text| text == inside),
+            "{inside} waits in a submenu"
+        );
+    }
+
+    // Hovering Analyze opens it; its rows act as before.
+    app.show_inspector = false;
+    render(
+        &mut app,
+        vec![egui::Event::PointerMoved(at(&output, "Analyze"))],
+    );
+    let output = render(&mut app, vec![]);
+    render(
+        &mut app,
+        click(at(&output, "Profile column"), egui::PointerButton::Primary),
+    );
+    assert!(app.show_inspector, "Profile column opens the Inspector");
+}
+
+#[test]
 fn ctrl_3_shows_the_chart_form_beside_its_chart() {
     let (_directory, source, path) = source(4);
     let mut app = make_app(source, path);
