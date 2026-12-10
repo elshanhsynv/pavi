@@ -18,6 +18,7 @@ matches the tag as the GitHub Release notes, so write entries for users.
 - Scrolling stays smooth while a filter's matches are being counted: the count uses half the processor cores while you scroll or type, and all but two otherwise.
 
 ### Security
+- Updated the JSON library (`serde_json`) to 1.0.157 for RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659: a crafted, deeply nested `.json` or `.jsonl` file could make PAVI or `pavi-cli` crash while working out its columns. `serde` 1.0.229, which was withdrawn from crates.io, is replaced by 1.0.230.
 - Updated the Excel and OpenDocument reader (`calamine`) to 0.39 for RUSTSEC-2026-0628: a crafted `.xls`, `.xlsb` or `.ods` file could make PAVI crash or run out of memory when opened.
 
 ## [0.9.5] - 2026-12-01
