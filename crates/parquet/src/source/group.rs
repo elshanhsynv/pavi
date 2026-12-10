@@ -316,6 +316,133 @@ impl Accumulator {
         Ok(())
     }
 
+    /// Adds `other`, the same aggregate over other rows, as if its rows had
+    /// come after this one's. Sums of floats can differ from one pass over
+    /// all the rows in the last bits, as any change in the order of adding.
+    fn merge(&mut self, other: Self) -> Result<()> {
+        match (self, other) {
+            (Self::Count(count), Self::Count(other)) => {
+                *count = count.checked_add(other).context("COUNT overflow")?;
+            }
+            (Self::SumI64(sum), Self::SumI64(other)) => {
+                *sum = match (*sum, other) {
+                    (Some(sum), Some(other)) => Some(
+                        sum.checked_add(other)
+                            .context("SUM overflow for signed integer")?,
+                    ),
+                    (sum, other) => sum.or(other),
+                };
+            }
+            (Self::SumU64(sum), Self::SumU64(other)) => {
+                *sum = match (*sum, other) {
+                    (Some(sum), Some(other)) => Some(
+                        sum.checked_add(other)
+                            .context("SUM overflow for unsigned integer")?,
+                    ),
+                    (sum, other) => sum.or(other),
+                };
+            }
+            (Self::SumDecimal(sum), Self::SumDecimal(other)) => {
+                *sum = match (*sum, other) {
+                    (Some(sum), Some(other)) => Some(
+                        sum.checked_add(other)
+                            .filter(|sum| sum.unsigned_abs() < DECIMAL128_LIMIT)
+                            .context("SUM overflow for decimal (more than 38 digits)")?,
+                    ),
+                    (sum, other) => sum.or(other),
+                };
+            }
+            (Self::SumF64(sum), Self::SumF64(other)) => {
+                *sum = match (*sum, other) {
+                    (Some(sum), Some(other)) => {
+                        let next = sum + other;
+                        if !next.is_finite() {
+                            bail!("SUM overflow for floating-point value");
+                        }
+                        Some(next)
+                    }
+                    (sum, other) => sum.or(other),
+                };
+            }
+            (
+                Self::Avg { sum, count, .. },
+                Self::Avg {
+                    sum: other_sum,
+                    count: other_count,
+                    ..
+                },
+            ) => {
+                let next = *sum + other_sum;
+                if !next.is_finite() {
+                    bail!("AVG overflow for numeric value");
+                }
+                *sum = next;
+                *count = count
+                    .checked_add(other_count)
+                    .context("AVG count overflow")?;
+            }
+            (Self::Min(current), Self::Min(Some(other))) => {
+                if current
+                    .as_ref()
+                    .is_none_or(|current| scalar_compare(&other, current).is_lt())
+                {
+                    *current = Some(other);
+                }
+            }
+            (Self::Max(current), Self::Max(Some(other))) => {
+                if current
+                    .as_ref()
+                    .is_none_or(|current| scalar_compare(&other, current).is_gt())
+                {
+                    *current = Some(other);
+                }
+            }
+            (Self::Min(_), Self::Min(None)) | (Self::Max(_), Self::Max(None)) => {}
+            (Self::CountDistinct { values, bytes }, Self::CountDistinct { values: other, .. }) => {
+                for value in other {
+                    let size = value.bytes() + DISTINCT_ENTRY_BYTES;
+                    if values.insert(value) {
+                        *bytes = bytes.saturating_add(size);
+                    }
+                }
+            }
+            (
+                Self::Moments {
+                    count,
+                    mean,
+                    squares,
+                    ..
+                },
+                Self::Moments {
+                    count: other_count,
+                    mean: other_mean,
+                    squares: other_squares,
+                    ..
+                },
+            ) => {
+                // Chan, Golub and LeVeque's pairwise update of Welford's sums.
+                if other_count > 0 {
+                    let total = count
+                        .checked_add(other_count)
+                        .context("STDDEV count overflow")?;
+                    let delta = other_mean - *mean;
+                    let (left, right, all) = (*count as f64, other_count as f64, total as f64);
+                    *mean += delta * right / all;
+                    *squares += other_squares + delta * delta * left * right / all;
+                    *count = total;
+                    if !squares.is_finite() {
+                        bail!("STDDEV/VARIANCE overflow for numeric value");
+                    }
+                }
+            }
+            (Self::Quantile { values, .. }, Self::Quantile { values: other, .. }) => {
+                values.extend(other);
+            }
+            _ => bail!("aggregates of different kinds can't be merged"),
+        }
+        Ok(())
+    }
+
     pub(crate) fn value(&self, function: AggregateFunction) -> Option<Scalar> {
         match self {
             Self::Count(value) => Some(Scalar::U64(*value)),
@@ -610,6 +737,49 @@ impl GroupCollector {
                 bail!("COUNT(*) fast path received a non-count aggregate");
             };
             *count = count.checked_add(rows).context("COUNT overflow")?;
+        }
+        Ok(())
+    }
+
+    /// Adds `other`'s groups, the same aggregate over rows after this one's:
+    /// a group both have is merged, a new one is added after the others, so
+    /// groups stay in the order their first rows came. The budgets apply to
+    /// the result as to one pass over all the rows.
+    fn merge(&mut self, other: Self) -> Result<()> {
+        let mut encoded_keys = vec![Vec::new(); other.groups.len()];
+        for (encoded, index) in other.indexes {
+            if let Some(slot) = encoded_keys.get_mut(index) {
+                *slot = encoded;
+            }
+        }
+        self.quantile_values = self.quantile_values.saturating_add(other.quantile_values);
+        if self.quantile_values > MAX_QUANTILE_VALUES {
+            bail!(
+                "MEDIAN and QUANTILE_CONT keep every value, and this query needs \
+                 more than {MAX_QUANTILE_VALUES}; filter the rows first"
+            );
+        }
+        for (group, encoded) in other.groups.into_iter().zip(encoded_keys) {
+            let index = match self.indexes.get(encoded.as_slice()) {
+                Some(index) => *index,
+                None => self.add_group(encoded, group.key)?,
+            };
+            let state = self
+                .groups
+                .get_mut(index)
+                .ok_or_else(|| anyhow!("aggregate group was lost"))?;
+            let before = state.bytes();
+            for (accumulator, other) in state.accumulators.iter_mut().zip(group.accumulators) {
+                accumulator.merge(other)?;
+            }
+            let after = state.bytes();
+            self.bytes = self.bytes.saturating_sub(before).saturating_add(after);
+            if self.bytes > self.budget.max_bytes() {
+                bail!(
+                    "grouped aggregate exceeds the in-memory group budget of {} bytes",
+                    self.budget.max_bytes()
+                );
+            }
         }
         Ok(())
     }
@@ -1363,6 +1533,35 @@ pub fn aggregate_output_schema(schema: &Schema, aggregate: &AggregateSpec) -> Re
     Ok(GroupCollector::new(aggregate, schema, GroupBudget::default())?.output_schema())
 }
 
+/// An aggregate over some of a source's row groups
+/// ([`ParquetSource::read_partial_aggregate`]), to be merged with the ones
+/// over the other row groups, in their order, into the whole result.
+pub struct PartialAggregate {
+    groups: GroupCollector,
+}
+
+impl std::fmt::Debug for PartialAggregate {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("PartialAggregate")
+            .field("groups", &self.groups.groups.len())
+            .field("bytes", &self.groups.bytes)
+            .finish()
+    }
+}
+
+impl PartialAggregate {
+    /// Adds `other`, the aggregate over the row groups that come next.
+    pub fn merge(&mut self, other: Self) -> Result<()> {
+        self.groups.merge(other.groups)
+    }
+
+    /// The result, as [`ParquetSource::read_aggregated`] gives it.
+    pub fn finish(self) -> Result<RecordBatch> {
+        self.groups.finish()
+    }
+}
+
 impl ParquetSource {
     /// Computes aggregates incrementally over decoded batches without retaining input rows.
     /// `checkpoint` is called before each decoded batch with the number of source
@@ -1375,6 +1574,35 @@ impl ParquetSource {
         budget: GroupBudget,
         checkpoint: &dyn Fn(u64) -> bool,
     ) -> Result<RecordBatch> {
+        let row_groups = 0..self.row_groups().len();
+        self.collect_aggregate(filter, aggregate, budget, row_groups, checkpoint)?
+            .finish()
+    }
+
+    /// The aggregate over the row groups `row_groups` only, to be merged
+    /// ([`PartialAggregate::merge`]) with the ones over the row groups after
+    /// them. Disjoint ranges can be read on several workers at once. Each
+    /// part, like the result, stays under `budget`.
+    pub fn read_partial_aggregate(
+        &self,
+        filter: Option<&FilterExpr>,
+        aggregate: &AggregateSpec,
+        budget: GroupBudget,
+        row_groups: Range<usize>,
+        checkpoint: &dyn Fn(u64) -> bool,
+    ) -> Result<PartialAggregate> {
+        let groups = self.collect_aggregate(filter, aggregate, budget, row_groups, checkpoint)?;
+        Ok(PartialAggregate { groups })
+    }
+
+    fn collect_aggregate(
+        &self,
+        filter: Option<&FilterExpr>,
+        aggregate: &AggregateSpec,
+        budget: GroupBudget,
+        range: Range<usize>,
+        checkpoint: &dyn Fn(u64) -> bool,
+    ) -> Result<GroupCollector> {
         self.validate_aggregate(aggregate)?;
         if let Some(filter) = filter {
             self.validate_filter(filter)?;
@@ -1399,8 +1627,15 @@ impl ParquetSource {
         }
         if read_columns.is_empty() {
             let mut groups = GroupCollector::new(aggregate, &self.dataset_metadata.schema, budget)?;
-            groups.update_count_all(self.row_count())?;
-            return groups.finish();
+            let rows = self
+                .row_groups()
+                .get(range)
+                .unwrap_or_default()
+                .iter()
+                .map(|row_group| row_group.row_count)
+                .sum();
+            groups.update_count_all(rows)?;
+            return Ok(groups);
         }
         let read_projection = Projection::columns(read_columns, self.column_count())?;
         let group_positions = aggregate
@@ -1420,11 +1655,16 @@ impl ParquetSource {
             .collect::<Result<Vec<_>>>()?;
 
         let mut groups = GroupCollector::new(aggregate, &self.dataset_metadata.schema, budget)?;
-        let mut next_group = 0;
+        let first_row = self
+            .row_groups()
+            .get(range.start)
+            .map_or(0, |row_group| row_group.first_row);
+        let mut next_group = range.start;
         let keep = |row_group: &RowGroupInfo| {
-            filter.is_none_or(|filter| self.row_group_might_match(filter, row_group))
+            range.contains(&row_group.index)
+                && filter.is_none_or(|filter| self.row_group_might_match(filter, row_group))
         };
-        while let Some(run) = self.next_scan_run(&mut next_group, 0, &keep)? {
+        while let Some(run) = self.next_scan_run(&mut next_group, first_row, &keep)? {
             let (file, mut reader, mut row_map) =
                 self.run_reader(&run, &read_projection, 0, filter)?;
             while let Some(batch) = reader.next().transpose()? {
@@ -1442,8 +1682,11 @@ impl ParquetSource {
                 };
                 groups.update_batch(&batch, &group_positions, &expression_positions)?;
             }
+            if next_group >= range.end {
+                break;
+            }
         }
-        groups.finish()
+        Ok(groups)
     }
 
     /// The result of `aggregate`, which only counts rows

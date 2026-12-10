@@ -126,6 +126,12 @@ enum ReadOperation {
         aggregate: AggregateSpec,
         budget: GroupBudget,
     },
+    AggregatedIn {
+        filter: Option<FilterExpr>,
+        aggregate: AggregateSpec,
+        budget: GroupBudget,
+        row_groups: std::ops::Range<usize>,
+    },
     CountMatches {
         filter: FilterExpr,
         /// The row groups to count; their counts come back in order.
@@ -512,6 +518,33 @@ impl RuntimeHandle {
                 filter,
                 aggregate,
                 budget,
+            },
+            None,
+        )
+    }
+
+    /// Computes `aggregate` over the row groups `row_groups` only; the
+    /// outcome is [`PageOutcome::Aggregated`], to merge in order with the
+    /// other ranges'. Disjoint ranges can be read on several workers at once.
+    pub fn submit_aggregated_in(
+        &self,
+        source: Arc<ParquetSource>,
+        filter: Option<FilterExpr>,
+        aggregate: AggregateSpec,
+        budget: GroupBudget,
+        row_groups: std::ops::Range<usize>,
+        generation_id: GenerationId,
+    ) -> Result<PageTask, SubmitError> {
+        let projection = Projection::all(source.column_count());
+        self.submit_read(
+            source,
+            projection,
+            generation_id,
+            ReadOperation::AggregatedIn {
+                filter,
+                aggregate,
+                budget,
+                row_groups,
             },
             None,
         )
@@ -906,6 +939,14 @@ fn read_source(
         } => source
             .read_aggregated(filter.as_ref(), &aggregate, budget, checkpoint)
             .map(PageOutcome::Batch),
+        ReadOperation::AggregatedIn {
+            filter,
+            aggregate,
+            budget,
+            row_groups,
+        } => source
+            .read_partial_aggregate(filter.as_ref(), &aggregate, budget, row_groups, checkpoint)
+            .map(PageOutcome::Aggregated),
         ReadOperation::CountMatches { filter, row_groups } => source
             .count_matches_in_row_groups(&filter, row_groups.clone(), checkpoint)
             .map(|counts| {
