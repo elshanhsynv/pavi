@@ -1359,12 +1359,29 @@ impl PaviApp {
         }
     }
 
+    /// Applies the filter box's text, keeping the grid's sort.
     fn apply_filter(&mut self) {
+        let sort = self.sort_to_keep();
+        self.apply_filter_sorted(sort);
+    }
+
+    /// Applies the filter box's text, its rows sorted by `sort`.
+    pub(in crate::app) fn apply_filter_sorted(&mut self, sort: Vec<SortSpec>) {
         let expression = self.filter_input.trim().to_owned();
         match FilterExpr::parse(&expression) {
-            Ok(filter) => self.start_filter(filter, &expression),
+            Ok(filter) => self.start_filter(filter, &expression, sort),
             Err(error) => self.filter_error = Some(format!("Invalid filter: {error}")),
         }
+    }
+
+    /// The sort a new filter keeps: the grid's, unless a SQL result is shown
+    /// (its ORDER BY belongs to the query).
+    pub(in crate::app) fn sort_to_keep(&self) -> Vec<SortSpec> {
+        self.filtered
+            .as_ref()
+            .filter(|filtered| filtered.kind != QueryKind::Sql)
+            .map(|filtered| filtered.sort.clone())
+            .unwrap_or_default()
     }
 
     /// The filter applied from the filter box or a cell menu, if that is what the
@@ -1487,7 +1504,8 @@ impl PaviApp {
                         let text = filter.to_string();
                         self.filter_input = text.clone();
                         self.workspace = Workspace::Grid;
-                        self.start_filter(filter, &text);
+                        let sort = self.sort_to_keep();
+                        self.start_filter(filter, &text, sort);
                     }
                     Err(reason) => self.status = reason,
                 }
@@ -1497,7 +1515,15 @@ impl PaviApp {
 
     /// Replaces the current result with the rows of the file that pass `filter`.
     /// `expression` is the filter as text, for the status bar.
-    fn start_filter(&mut self, filter: FilterExpr, expression: &str) {
+    /// Filters the file by `filter`, its rows sorted by `sort` (empty: file
+    /// order). Changing the filter keeps the sort, so callers pass the
+    /// grid's (`sort_to_keep`).
+    pub(in crate::app) fn start_filter(
+        &mut self,
+        filter: FilterExpr,
+        expression: &str,
+        sort: Vec<SortSpec>,
+    ) {
         let interacting = self.interacting();
         let Some(dataset) = &self.dataset else {
             self.filter_error = Some("Open a dataset before applying a filter".to_string());
@@ -1505,9 +1531,12 @@ impl PaviApp {
         };
         let source = Arc::clone(&dataset.source);
         let projected_columns = (0..source.column_count()).collect::<Vec<_>>();
-        let plan = LogicalPlan::scan(source)
+        let mut plan = LogicalPlan::scan(source)
             .filter(Filter::new(filter.clone()))
             .project(projected_columns.clone());
+        if !sort.is_empty() {
+            plan = plan.replace_sort(sort);
+        }
         let sort = match Planner::plan(&plan) {
             Ok(plan) => plan.sort().to_vec(),
             Err(error) => {
@@ -1564,6 +1593,8 @@ impl PaviApp {
         if !filtering {
             return;
         }
+        // Every row again, still in the grid's sort.
+        let sort = self.sort_to_keep();
         self.cancel_filter();
         self.cancel_page_work();
         let generation = self.grid.reset();
@@ -1576,7 +1607,11 @@ impl PaviApp {
         } else {
             self.grid.generation = generation;
         }
-        self.persist_session();
+        if sort.is_empty() {
+            self.persist_session();
+        } else {
+            self.apply_sort(sort);
+        }
     }
 
     fn run_sql(&mut self) {
@@ -1741,7 +1776,8 @@ impl PaviApp {
             QueryKind::Filter => {
                 if let Some(filter) = filter {
                     let text = filter.to_string();
-                    self.start_filter(filter, &text);
+                    // The same filter, in file order.
+                    self.start_filter(filter, &text, Vec::new());
                 }
             }
             QueryKind::Sql => {}

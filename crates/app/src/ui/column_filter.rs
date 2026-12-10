@@ -138,7 +138,8 @@ impl PaviApp {
                 let text = filter.to_string();
                 self.filter_input.clone_from(&text);
                 self.filter_error = None;
-                self.start_filter(filter, &text);
+                let sort = self.sort_to_keep();
+                self.start_filter(filter, &text, sort);
             }
             None => self.clear_filter(),
         }

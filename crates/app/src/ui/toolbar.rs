@@ -115,7 +115,12 @@ impl PaviApp {
                             self.view_menu(ui, label("View"));
                         });
                         ui.add_space(Spacing::Sm.px());
-                        self.filter_box(ui, available);
+                        // In the space left, from its left edge: the box stays
+                        // beside the Grid / SQL / Chart switch however wide
+                        // the window is, and the free space opens on its right.
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            self.filter_box(ui, available);
+                        });
                     });
                 });
             });

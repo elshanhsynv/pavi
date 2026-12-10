@@ -1310,7 +1310,10 @@ fn cell_menu_adds_to_the_active_filter_and_filters_null_cells() {
     poll_until_idle(&mut app);
     assert!(app.active_filter().is_some());
 
-    // A null cell filters to, or away from, nulls.
+    // A null cell filters to, or away from, nulls. Clearing the filter
+    // would keep the sort, so the sort goes first: back to the file's rows.
+    app.clear_sort();
+    poll_until_idle(&mut app);
     app.clear_filter();
     app.request_page(0);
     poll_until_page_loaded(&mut app, 0);
@@ -3782,6 +3785,84 @@ fn a_row_number_click_selects_the_whole_row() {
 }
 
 #[test]
+fn filter_box_stays_beside_the_view_switch_in_a_wide_window() {
+    let (_directory, source, path) = source(4);
+    let mut app = make_app(source, path);
+    let ctx = egui::Context::default();
+    ui::theme::apply(&ctx);
+    // Where the filter box's hint starts, and where the Chart switch ends.
+    let mut layout = |width: f32| {
+        let output = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 900.0),
+                )),
+                ..Default::default()
+            },
+            |ctx| app.show_top_bar(ctx),
+        );
+        let find = |label: &str| {
+            output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.job.text.starts_with(label) => {
+                        Some(text.pos.x..=text.pos.x + text.galley.size().x)
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("Missing {label}"))
+        };
+        (*find("Filter rows").start(), *find("Chart").end())
+    };
+    let (normal, switch) = layout(1280.0);
+    let (wide, wide_switch) = layout(2560.0);
+    assert!(
+        (normal - wide).abs() < 0.5,
+        "the box moved from {normal} to {wide}"
+    );
+    assert!(
+        normal - switch < 60.0 && wide - wide_switch < 60.0,
+        "beside the switch"
+    );
+}
+
+#[test]
+fn filtering_and_clearing_the_filter_keep_the_sort() {
+    let (_directory, source, path) = source(8);
+    let mut app = make_app(source, path);
+    app.sort_column(0, SortDirection::Descending);
+    poll_until_idle(&mut app);
+    // A filter typed in the box keeps the rows sorted.
+    app.filter_input = "id < 5".to_owned();
+    app.apply_filter();
+    poll_until_idle(&mut app);
+    assert_eq!(app.sort_keys().len(), 1);
+    assert_eq!(filtered_ids(&app), ["4", "3", "2", "1", "0"]);
+    // So does a narrower one, from a cell's menu or the column filter.
+    let narrower = FilterExpr::parse("id > 1").unwrap();
+    let filter = app.active_filter().unwrap().clone().and(narrower);
+    app.set_filter(Some(filter));
+    poll_until_idle(&mut app);
+    assert_eq!(filtered_ids(&app), ["4", "3", "2"]);
+    // Clearing the filter shows every row, still sorted.
+    app.clear_filter();
+    poll_until_idle(&mut app);
+    assert!(app.active_filter().is_none());
+    assert_eq!(app.sort_keys().len(), 1);
+    assert_eq!(filtered_ids(&app)[..3], ["7", "6", "5"]);
+    // Clearing the sort keeps a filter, in file order.
+    app.filter_input = "id < 3".to_owned();
+    app.apply_filter();
+    poll_until_idle(&mut app);
+    app.clear_sort();
+    poll_until_idle(&mut app);
+    assert!(app.sort_keys().is_empty());
+    assert_eq!(filtered_ids(&app), ["0", "1", "2"]);
+}
+
+#[test]
 fn ctrl_3_shows_the_chart_form_beside_its_chart() {
     let (_directory, source, path) = source(4);
     let mut app = make_app(source, path);
@@ -4869,6 +4950,32 @@ fn a_formula_adds_a_column_through_the_grid_filter_and_sort() {
     assert_eq!(rows.len(), 10);
     assert_eq!(rows[0], "2024-04-09,null,99,33");
     assert_eq!(rows[9], "2024-03-31,r15,90,30");
+
+    // A hidden column stays hidden in the result, even the one the grid is
+    // sorted by, and a formula can still use it.
+    app.workspace = Workspace::Grid;
+    app.formula.stack = None;
+    app.filter_input = "amount >= 90".to_owned();
+    app.apply_filter();
+    poll_until_idle(&mut app);
+    app.apply_sort(vec![SortSpec::new(
+        2,
+        SortDirection::Descending,
+        NullOrder::Last,
+    )]);
+    poll_until_idle(&mut app);
+    app.column_layout.set_hidden(2, true);
+    app.apply_column_layout_change();
+    app.open_formula(None);
+    app.formula.name = "Half".to_owned();
+    app.formula.formula = "amount / 2".to_owned();
+    app.run_formula();
+    poll_until_idle(&mut app);
+    assert_eq!(app.sql_error, None, "{}", app.sql_input);
+    let rows = grid_rows(&app);
+    assert_eq!(rows.len(), 10);
+    assert_eq!(rows[0], "2024-04-09,null,49.5");
+    assert_eq!(rows[9], "2024-03-31,r15,45");
 }
 
 /// Runs what a frame does after its actions: waits for the grid, then takes
