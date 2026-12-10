@@ -634,7 +634,7 @@ pub fn palette() -> &'static Palette {
 }
 
 /// What an accent looks like in the theme in use: the colour of its swatch
-/// in the file menu.
+/// in the main menu.
 pub fn accent_swatch(accent: Accent) -> Color32 {
     palette_for(
         preset_in_use(),

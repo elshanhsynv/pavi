@@ -8,9 +8,10 @@ matches the tag as the GitHub Release notes, so write entries for users.
 ## [Unreleased]
 
 ### Added
-- Four styles in the file menu: GNOME, Sepia (warm paper), Ocean (cool blue-greys) and High contrast, each in dark and light, with any accent.
+- Four styles in the main menu: GNOME, Sepia (warm paper), Ocean (cool blue-greys) and High contrast, each in dark and light, with any accent.
 
 ### Changed
+- A tidier header bar with fewer buttons. Sort, Columns and Steps are pages of one **View** menu. Summarize, Chart, Add a column, Profile all columns and Compare are in an **Analyze** menu. Theme, style, accent, zoom, keyboard shortcuts and the log folder are in a new main menu (☰) at the right, so the file menu holds only files. The separate Reload button is gone: reload from the file menu, with Ctrl+R, or from the banner shown when the file changes.
 - Light charts draw orange, green and lavender a little deeper, so they stay clear on every style's background.
 - The window is drawn with Vulkan, DirectX 12 or Metal instead of OpenGL: scrolling now uses about a quarter of a processor core instead of a whole one, on the computer's built-in graphics. Computers where none of these works keep using OpenGL. PAVI starts about 0.1 s later and uses about 50 MB more memory.
 - An idle window draws one frame per 2-second file-change check instead of four, using less power.

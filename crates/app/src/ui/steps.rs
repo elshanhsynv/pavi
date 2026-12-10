@@ -1,4 +1,4 @@
-//! The Steps menu (ADR 0031): undo and redo, the steps applied to the grid's
+//! The Steps page of the View menu (ADR 0031): undo and redo, the steps applied to the grid's
 //! view with a × each, and views saved under a name.
 
 use std::collections::BTreeSet;
@@ -11,7 +11,7 @@ use super::{
 use crate::session::{GridView, MAX_LAYOUT_COLUMNS, SavedNumberFormat, SavedSortKey};
 use crate::view::{StepKind, steps, without};
 
-/// Width of the Steps menu.
+/// Width of the View menu, set by its Steps page.
 pub(super) const STEPS_MENU_WIDTH: f32 = 380.0;
 /// Height the saved views scroll within.
 const SAVED_VIEWS_HEIGHT: f32 = 240.0;

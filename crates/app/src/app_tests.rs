@@ -78,6 +78,36 @@ fn desktop_layout_keeps_grid_selection_jump_and_workspace_actions_connected() {
         ]
     };
 
+    // The last text drawn with this label: a popup's, drawn over the panels.
+    let click_last_text = |output: &egui::FullOutput, label: &str| {
+        let position = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.job.text == label => {
+                    Some(text.pos + text.galley.size() / 2.0)
+                }
+                _ => None,
+            })
+            .next_back()
+            .unwrap_or_else(|| panic!("Missing visible control: {label}"));
+        vec![
+            egui::Event::PointerMoved(position),
+            egui::Event::PointerButton {
+                pos: position,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::PointerButton {
+                pos: position,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]
+    };
+
     for (width, frozen, types) in [
         (900.0, true, true),
         (1448.0, false, true),
@@ -109,17 +139,27 @@ fn desktop_layout_keeps_grid_selection_jump_and_workspace_actions_connected() {
     let output = render(&mut app, 1448.0, vec![]);
     render(&mut app, 1448.0, click_text(&output, "Grid"));
     assert_eq!(app.workspace, Workspace::Grid);
+    // Columns is a page of the View menu.
     let output = render(&mut app, 1448.0, vec![]);
-    render(&mut app, 1448.0, click_text(&output, "Columns"));
+    render(&mut app, 1448.0, click_text(&output, "View"));
+    let output = render(&mut app, 1448.0, vec![]);
+    render(&mut app, 1448.0, click_last_text(&output, "Columns"));
     let output = render(&mut app, 1448.0, vec![]);
     render(&mut app, 1448.0, click_text(&output, "Show types"));
     assert!(app.show_column_types);
     let output = render(&mut app, 1448.0, vec![]);
     render(&mut app, 1448.0, click_text(&output, "Pin header"));
     assert!(!app.freeze_header);
-    // Close the Columns menu again.
+    // Close the View menu again.
     let output = render(&mut app, 1448.0, vec![]);
     render(&mut app, 1448.0, click_text(&output, "Grid"));
+    // Summarize, Chart and Add a column are in the Analyze menu.
+    let output = render(&mut app, 1448.0, vec![]);
+    render(&mut app, 1448.0, click_text(&output, "Analyze"));
+    let output = render(&mut app, 1448.0, vec![]);
+    render(&mut app, 1448.0, click_last_text(&output, "Chart…"));
+    assert!(app.chart.visible);
+    app.chart.visible = false;
     assert!(app.pages.loaded_count() <= crate::pages::MAX_LOADED_PAGES);
     app.sql_input = "SELECT id, name FROM dataset LIMIT 5".into();
     app.run_sql();
