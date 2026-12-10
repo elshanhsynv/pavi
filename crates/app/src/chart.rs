@@ -865,7 +865,6 @@ pub(crate) struct ChartState {
     /// An image being written on another thread: the path or an error.
     pub(crate) saving:
         Option<std::sync::mpsc::Receiver<std::result::Result<std::path::PathBuf, String>>>,
-    pub(crate) visible: bool,
     pub(crate) source: ChartSource,
     pub(crate) sql_input: String,
     pub(crate) config: ChartConfig,
@@ -890,7 +889,6 @@ impl Default for ChartState {
             drawn_at: None,
             pending_png: None,
             saving: None,
-            visible: false,
             source: ChartSource::Summary,
             sql_input: "SELECT * FROM dataset".to_string(),
             config: ChartConfig {

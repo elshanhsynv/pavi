@@ -78,6 +78,11 @@ impl PaviApp {
                                 "SQL",
                                 available.enabled(ToolbarCommand::Sql),
                             ),
+                            (
+                                Workspace::Chart,
+                                "Chart",
+                                available.enabled(ToolbarCommand::Charts),
+                            ),
                         ],
                     ) {
                         self.workspace = workspace;
@@ -588,8 +593,7 @@ impl PaviApp {
             self.open_summarize(None);
         }
         if chart {
-            self.chart.visible = true;
-            self.persist_session();
+            self.workspace = Workspace::Chart;
         }
         if formula {
             self.open_formula(None);

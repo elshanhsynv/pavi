@@ -86,10 +86,8 @@ impl PaviApp {
 
         let mut open = true;
         let mut run = None;
-        egui::Window::new("Compare")
-            .open(&mut open)
-            .collapsible(false)
-            .default_width(520.0)
+        widgets::dialog(ctx, "Compare", &mut open)
+                        .default_width(520.0)
             .resizable(true)
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing = Spacing::Md.vec(Spacing::Sm);

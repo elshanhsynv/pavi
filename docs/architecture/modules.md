@@ -117,7 +117,7 @@ crates/app/src/                (pavi)
 ├── session.rs      SessionState (serde: recent files, history, saved queries, saved views (`GridView`), layouts, zoom, style preset, tab views), SessionStore (JSON in the platform's folder, `session_dir`), ThemeChoice
 ├── sql_editor.rs   SQL tokens for highlighting, word-at-cursor completions, column quoting
 └── ui/             (mounted via #[path = "ui/mod.rs"] inside app.rs; every file is `impl PaviApp`)
-    ├── toolbar.rs     top bar: file menu (path box, open file or folder, new tab, recent), Grid/SQL switch, filter box, View (Sort/Columns/Steps pages), Analyze and Export menus, Inspector toggle, main menu (Preferences, shortcuts, log folder), window controls, window resize strips
+    ├── toolbar.rs     top bar: file menu (path box, open file or folder, new tab, recent), Grid/SQL/Chart switch, filter box, View (Sort/Columns/Steps pages), Analyze and Export menus, Inspector toggle, main menu (Preferences, shortcuts, log folder), window controls, window resize strips
     ├── tabs.rs        tab strip under the top bar (from two tabs on); drag to reorder
     ├── shortcuts.rs   the keyboard shortcuts window (F1) and the one list of shortcuts
     ├── preferences.rs Preferences dialog (Ctrl+,): theme, style, accent, zoom
@@ -160,13 +160,13 @@ None. No crate defines `[features]`, there are no optional dependencies, no `bui
 
 | Piece | Responsibility | Ref |
 |---|---|---|
-| `show_top_bar` | File menu (path box + Enter → open a file or folder, Open file, Open folder, New tab, Reload, Recent), Grid/SQL switch, filter box, View menu (Sort, Columns: types, pinned header, column layout; Steps), Analyze menu (Summarize, Chart, Add a column, Profile all columns, Compare), Export menu, Inspector toggle, main menu (Preferences, Keyboard shortcuts, Open log folder), window buttons | `ui/toolbar.rs` |
+| `show_top_bar` | File menu (path box + Enter → open a file or folder, Open file, Open folder, New tab, Reload, Recent), Grid/SQL/Chart switch, filter box, View menu (Sort, Columns: types, pinned header, column layout; Steps), Analyze menu (Summarize, Chart, Add a column, Profile all columns, Compare), Export menu, Inspector toggle, main menu (Preferences, Keyboard shortcuts, Open log folder), window buttons | `ui/toolbar.rs` |
 | `show_tab_strip` | One tab per open file or folder; click shows, × or middle click closes, + opens an empty tab. Drawn only with two or more tabs | `ui/tabs.rs` |
 | `show_grid` / `show_grid_content` | Source grid via `TableBuilder::body.rows()` (virtualized); requests pages for rendered rows | `ui/grid.rs:11-196` |
 | `show_filtered_grid` | Same, over `FilteredGrid.batches`; asks for more when the last row is rendered | `ui/grid.rs:198-386` |
 | `render_headers` | Painted header with name/type. A click selects the column; a right-click opens a menu (sort, profile, fit, hide, copy name). The choice is stored as a `HeaderAction` and run by `apply_header_action` after the table is drawn | `ui/grid.rs`, `app.rs` |
 | `show_inspector_panel` | File props, schema, nested preview, per-row-group stats (virtualized `show_rows`), selected cell, profile | `ui/inspector.rs` |
-| `show_sql_workspace`, `show_chart_window`, `show_file_profile_window`, `show_compare_window`, `status::show` | SQL editor (highlighting, completions) with history and saved queries, charts, the whole-file profile, comparing two tabs, status bar with dataset facts and jump-to-row (returns `true` when Enter was pressed in the row box) | `ui/sql.rs`, `ui/charts.rs`, `ui/file_profile.rs`, `ui/compare.rs`, `ui/status.rs` |
+| `show_sql_workspace`, `show_chart_view`, `show_file_profile_window`, `show_compare_window`, `status::show` | SQL editor (highlighting, completions) with history and saved queries, charts, the whole-file profile, comparing two tabs, status bar with dataset facts and jump-to-row (returns `true` when Enter was pressed in the row box) | `ui/sql.rs`, `ui/charts.rs`, `ui/file_profile.rs`, `ui/compare.rs`, `ui/status.rs` |
 | `theme`, `spacing`, `widgets` | Dark and light `Palette` read through colour functions (ADR 0010), the built-in Inter font with the system font per platform behind it, and widget sizes, spacing scale, painted icons and shared controls | `ui/theme.rs`, `ui/spacing.rs`, `ui/widgets.rs` |
 
 ### Application state

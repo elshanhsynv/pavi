@@ -158,8 +158,18 @@ fn desktop_layout_keeps_grid_selection_jump_and_workspace_actions_connected() {
     render(&mut app, 1448.0, click_text(&output, "Analyze"));
     let output = render(&mut app, 1448.0, vec![]);
     render(&mut app, 1448.0, click_last_text(&output, "Chart…"));
-    assert!(app.chart.visible);
-    app.chart.visible = false;
+    assert_eq!(app.workspace, Workspace::Chart);
+    // Chart is a view beside Grid and SQL.
+    for _ in 0..2 {
+        render(&mut app, 1448.0, vec![]);
+    }
+    let output = render(&mut app, 1448.0, vec![]);
+    render(&mut app, 1448.0, click_text(&output, "Grid"));
+    assert_eq!(app.workspace, Workspace::Grid);
+    let output = render(&mut app, 1448.0, vec![]);
+    render(&mut app, 1448.0, click_text(&output, "Chart"));
+    assert_eq!(app.workspace, Workspace::Chart);
+    app.workspace = Workspace::Grid;
     assert!(app.pages.loaded_count() <= crate::pages::MAX_LOADED_PAGES);
     app.sql_input = "SELECT id, name FROM dataset LIMIT 5".into();
     app.run_sql();
@@ -962,14 +972,13 @@ fn restores_session_without_restoring_transient_work() {
     session.sql_input = "SELECT id FROM dataset LIMIT 1".to_string();
     session.record_query(&session.sql_input.clone(), 5, true, Some(1));
     session.preferences.inspector_visible = false;
-    session.preferences.chart_visible = true;
     store.save(&session).unwrap();
 
     let app = PaviApp::new_with_store(None, store);
     assert_eq!(app.path_input, path.display().to_string());
     assert_eq!(app.sql_input, "SELECT id FROM dataset LIMIT 1");
     assert!(!app.show_inspector);
-    assert!(app.chart.visible);
+    assert_eq!(app.workspace, Workspace::Grid);
     assert_eq!(app.session.query_history, session.query_history);
     assert!(app.opening.is_some());
     assert!(!app.pages.is_loading());
@@ -3603,6 +3612,44 @@ fn zoom_is_restored_bounded_and_saved() {
     frame(&mut app);
     assert_eq!(ctx.zoom_factor(), MIN_ZOOM);
     assert_eq!(app.session_store.load().preferences.zoom, MIN_ZOOM);
+}
+
+#[test]
+fn ctrl_3_shows_the_chart_form_beside_its_chart() {
+    let (_directory, source, path) = source(4);
+    let mut app = make_app(source, path);
+    let ctx = egui::Context::default();
+    ui::theme::apply(&ctx);
+    // Ctrl is held for the frame, as when the key is pressed.
+    let _ = ctx.run(
+        egui::RawInput {
+            modifiers: egui::Modifiers::COMMAND,
+            ..grid_frame(
+                0.0,
+                vec![egui::Event::Key {
+                    key: egui::Key::Num3,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::COMMAND,
+                }],
+            )
+        },
+        |ctx| app.handle_global_shortcuts(ctx),
+    );
+    assert_eq!(app.workspace, Workspace::Chart);
+    let output = ctx.run(grid_frame(0.1, vec![]), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| app.show_chart_view(ui));
+    });
+    let text_x = |label: &str| {
+        output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.job.text == label => Some(text.pos.x),
+            _ => None,
+        })
+    };
+    let form = text_x("Draw chart").unwrap();
+    let plot = text_x("The chart is drawn here.").unwrap();
+    assert!(form < plot, "the form is left of the chart");
 }
 
 #[test]

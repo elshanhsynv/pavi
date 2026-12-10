@@ -5,12 +5,10 @@ use super::super::*;
 use super::{
     charts::{caption, column_picker, field, measure_field},
     spacing::Spacing,
+    theme,
     widgets::{self, Icon},
 };
 use crate::summarize::{Grouping, MAX_MEASURES, MAX_PIVOT_COLUMNS, MAX_ROW_GROUPS, filter_sql};
-
-/// Width of the Summarize dialog.
-const DIALOG_WIDTH: f32 = 460.0;
 
 impl PaviApp {
     /// Opens the dialog, grouping rows by `column` when one is given.
@@ -194,13 +192,10 @@ impl PaviApp {
         let mut open = true;
         let mut run = false;
         let state = &mut self.summarize;
-        egui::Window::new("Summarize")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .default_width(DIALOG_WIDTH)
+        widgets::dialog(ctx, "Summarize", &mut open)
+            .default_width(theme::DIALOG_WIDTH)
             .show(ctx, |ui| {
-                ui.set_width(DIALOG_WIDTH);
+                ui.set_width(theme::DIALOG_WIDTH);
                 ui.spacing_mut().item_spacing = Spacing::Md.vec(Spacing::Sm);
                 caption(ui, filter_note);
                 let config = &mut state.config;

@@ -307,7 +307,6 @@ pub struct SavedImport {
 #[serde(default)]
 pub struct Preferences {
     pub inspector_visible: bool,
-    pub chart_visible: bool,
     pub grid_layouts: Vec<GridLayoutPreference>,
     pub theme: ThemeChoice,
     pub accent: Accent,
@@ -321,7 +320,6 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             inspector_visible: false,
-            chart_visible: false,
             grid_layouts: Vec::new(),
             theme: ThemeChoice::default(),
             accent: Accent::default(),
@@ -958,7 +956,7 @@ mod tests {
         state.record_recent_file(file.clone());
         state.sql_input = "SELECT id FROM dataset".to_string();
         state.record_query(&state.sql_input.clone(), 12, true, Some(3));
-        state.preferences.chart_visible = true;
+        state.preferences.inspector_visible = true;
         store.save(&state).unwrap();
 
         assert_eq!(store.load(), state);
@@ -987,7 +985,8 @@ mod tests {
             read(r#"{"preferences":{"theme":"sepia"}}"#),
             ThemeChoice::Dark
         );
-        // Sessions written before themes existed.
+        // Sessions written before themes existed, with the chart window's
+        // old setting, which is no longer read.
         assert_eq!(
             read(r#"{"preferences":{"chart_visible":true}}"#),
             ThemeChoice::Dark

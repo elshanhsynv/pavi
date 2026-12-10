@@ -61,7 +61,7 @@ pub(super) struct TabState {
 
 impl TabState {
     /// An empty tab, as the app starts.
-    pub(super) fn new(tab_id: u64, chart_visible: bool) -> Self {
+    pub(super) fn new(tab_id: u64) -> Self {
         Self {
             tab_id,
             grid: GridState::default(),
@@ -88,10 +88,7 @@ impl TabState {
             sql_error: None,
             sql_completion: None,
             sql_replaced: None,
-            chart: ChartState {
-                visible: chart_visible,
-                ..ChartState::default()
-            },
+            chart: ChartState::default(),
             profile: ProfileState::default(),
             column_filter: None,
             summarize: crate::summarize::SummarizeState::default(),
@@ -407,7 +404,7 @@ impl PaviApp {
             self.status = format!("At most {MAX_TABS} tabs can be open; close one first");
             return false;
         }
-        let tab = TabState::new(self.tabs.next_id, self.chart.visible);
+        let tab = TabState::new(self.tabs.next_id);
         self.tabs.next_id += 1;
         self.tabs.parked.push(Some(tab));
         self.switch_tab(self.tab_count() - 1);
@@ -439,7 +436,7 @@ impl PaviApp {
         let previous = self.tabs.active;
         self.switch_tab(index);
         self.cancel_tab_work();
-        let mut empty = TabState::new(self.tabs.next_id, self.chart.visible);
+        let mut empty = TabState::new(self.tabs.next_id);
         self.tabs.next_id += 1;
         if self.tab_count() == 1 {
             // Replace the only tab with an empty one.

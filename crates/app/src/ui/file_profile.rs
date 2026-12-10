@@ -24,9 +24,7 @@ impl PaviApp {
             .dataset
             .as_ref()
             .map_or(0, |dataset| dataset.source.row_count());
-        egui::Window::new("Profile")
-            .open(&mut open)
-            .collapsible(false)
+        widgets::dialog(ctx, "Profile", &mut open)
             .default_size([760.0, 480.0])
             .min_size([480.0, 240.0])
             .resizable(true)

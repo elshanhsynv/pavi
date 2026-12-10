@@ -22,7 +22,7 @@ pub(crate) const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
     (
         "View",
         &[
-            ("Ctrl+1 / Ctrl+2", "Grid / SQL"),
+            ("Ctrl+1 / Ctrl+2 / Ctrl+3", "Grid / SQL / Chart"),
             ("Ctrl+I", "Show or hide the Inspector"),
             ("Ctrl+= / Ctrl+-", "Zoom in / out"),
             ("Ctrl+0", "Normal size"),
@@ -63,43 +63,34 @@ pub(crate) fn window(ctx: &egui::Context, open: &mut bool) {
     if !*open {
         return;
     }
-    if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-        *open = false;
-        return;
-    }
-    egui::Window::new("Keyboard shortcuts")
-        .open(open)
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-        .show(ctx, |ui| {
-            // One grid for every group, so the actions line up; it scrolls in a
-            // small window.
-            widgets::card(ui, |ui| {
-                egui::ScrollArea::vertical()
-                    .max_height((ctx.screen_rect().height() - 120.0).max(160.0))
-                    .show(ui, |ui| {
-                        egui::Grid::new("shortcuts")
-                            .num_columns(2)
-                            .spacing([Spacing::Lg.px(), Spacing::Xs.px()])
-                            .show(ui, |ui| {
-                                for (index, (group, keys)) in SHORTCUTS.iter().enumerate() {
-                                    // A blank row sets the groups apart.
-                                    if index > 0 {
-                                        ui.end_row();
-                                    }
-                                    ui.label(RichText::new(*group).strong());
+    widgets::dialog(ctx, "Keyboard shortcuts", open).show(ctx, |ui| {
+        // One grid for every group, so the actions line up; it scrolls in a
+        // small window.
+        widgets::card(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .max_height((ctx.screen_rect().height() - 120.0).max(160.0))
+                .show(ui, |ui| {
+                    egui::Grid::new("shortcuts")
+                        .num_columns(2)
+                        .spacing([Spacing::Lg.px(), Spacing::Xs.px()])
+                        .show(ui, |ui| {
+                            for (index, (group, keys)) in SHORTCUTS.iter().enumerate() {
+                                // A blank row sets the groups apart.
+                                if index > 0 {
                                     ui.end_row();
-                                    for (keys, action) in *keys {
-                                        ui.label(
-                                            RichText::new(*keys).monospace().color(theme::accent()),
-                                        );
-                                        ui.label(*action);
-                                        ui.end_row();
-                                    }
                                 }
-                            });
-                    });
-            });
+                                ui.label(RichText::new(*group).strong());
+                                ui.end_row();
+                                for (keys, action) in *keys {
+                                    ui.label(
+                                        RichText::new(*keys).monospace().color(theme::accent()),
+                                    );
+                                    ui.label(*action);
+                                    ui.end_row();
+                                }
+                            }
+                        });
+                });
         });
+    });
 }
