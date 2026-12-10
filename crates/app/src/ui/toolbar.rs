@@ -17,9 +17,12 @@ const FOLDER_HINT_CHARS: usize = 26;
 /// The box the PAVI mark is painted in, at the left of the top bar.
 const MARK_SIZE: f32 = 24.0;
 
+/// Where the View menu keeps its page in egui's memory.
+const VIEW_MENU_PAGE: &str = "view_menu_page";
+
 /// The page the View menu shows; remembered while the app runs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum ViewPage {
+pub(in crate::app) enum ViewPage {
     #[default]
     Sort,
     Columns,
@@ -444,7 +447,7 @@ impl PaviApp {
             || "Sort, columns, undo and saved views".to_owned(),
             |sorted| format!("Sorted by {sorted}"),
         );
-        let page_id = egui::Id::new("view_menu_page");
+        let page_id = egui::Id::new(VIEW_MENU_PAGE);
         let mut page = ui
             .data(|data| data.get_temp::<ViewPage>(page_id))
             .unwrap_or_default();
@@ -477,6 +480,12 @@ impl PaviApp {
             },
         )
         .on_hover_text(hint);
+    }
+
+    /// Opens the View menu at `page`: a chip's click.
+    pub(in crate::app) fn open_view_menu(&mut self, ctx: &egui::Context, page: ViewPage) {
+        ctx.data_mut(|data| data.insert_temp(egui::Id::new(VIEW_MENU_PAGE), page));
+        ctx.memory_mut(|memory| memory.open_popup(egui::Id::new(("menu", "view"))));
     }
 
     fn sort_page(&mut self, ui: &mut egui::Ui) {

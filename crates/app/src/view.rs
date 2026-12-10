@@ -174,20 +174,9 @@ pub fn steps(view: &GridView) -> Vec<Step> {
         });
     }
     if !view.sort.is_empty() {
-        let keys = view
-            .sort
-            .iter()
-            .map(|key| {
-                if key.descending {
-                    format!("{} descending", key.column)
-                } else {
-                    key.column.clone()
-                }
-            })
-            .collect::<Vec<_>>();
         steps.push(Step {
             kind: StepKind::Sort,
-            label: format!("Sort by {}", keys.join(", then ")),
+            label: format!("Sort by {}", sort_keys(view)),
         });
     }
     if !view.hidden.is_empty() {
@@ -220,6 +209,46 @@ pub fn steps(view: &GridView) -> Vec<Step> {
         });
     }
     steps
+}
+
+/// "A descending, then B": the sort's keys as people say them.
+fn sort_keys(view: &GridView) -> String {
+    view.sort
+        .iter()
+        .map(|key| {
+            if key.descending {
+                format!("{} descending", key.column)
+            } else {
+                key.column.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", then ")
+}
+
+/// What a chip above the grid says while the step `kind` applies: the state
+/// it leaves, where the Steps list says what was done.
+pub fn chip_label(view: &GridView, kind: StepKind) -> String {
+    match kind {
+        StepKind::FilterPart(index) => FilterExpr::parse(&view.filter)
+            .ok()
+            .and_then(|filter| conjuncts(&filter).get(index).map(ToString::to_string))
+            .unwrap_or_else(|| view.filter.trim().to_owned()),
+        StepKind::Sort => format!("Sorted by {}", sort_keys(view)),
+        StepKind::Hidden => format!("Hidden: {}", names(&view.hidden)),
+        StepKind::Order => "Columns moved".to_owned(),
+        StepKind::Pinned => {
+            if view.pinned == 1 {
+                "First column pinned".to_owned()
+            } else {
+                format!("First {} columns pinned", view.pinned)
+            }
+        }
+        StepKind::NumberFormats => {
+            let columns = view.number_formats.keys().cloned().collect::<Vec<_>>();
+            format!("Number format: {}", names(&columns))
+        }
+    }
 }
 
 /// `view` with the step `kind` taken away.
@@ -369,6 +398,22 @@ mod tests {
             pinned: 1,
             number_formats: formats,
         };
+        let chips = steps(&view)
+            .into_iter()
+            .map(|step| chip_label(&view, step.kind))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            chips,
+            [
+                "price > 10",
+                "name starts with A",
+                "Sorted by price descending, then name",
+                "Hidden: a, b, c and 2 more",
+                "Columns moved",
+                "First column pinned",
+                "Number format: price",
+            ]
+        );
         let labels = steps(&view)
             .into_iter()
             .map(|step| step.label)

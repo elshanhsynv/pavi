@@ -107,6 +107,9 @@ pub struct Stack {
     /// The grid's filter (as SQL) and order when the first was added.
     pub filter: Option<String>,
     pub order: Vec<(String, SortDirection)>,
+    /// The grid's view when the first was added: what taking them all away
+    /// shows again.
+    pub view: Option<crate::session::GridView>,
     /// The query showing them: the next formula builds on them while the
     /// SQL editor still holds it and the grid shows its result.
     pub written: String,

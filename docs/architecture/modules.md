@@ -121,6 +121,7 @@ crates/app/src/                (pavi)
     ├── tabs.rs        tab strip under the top bar (from two tabs on); drag to reorder
     ├── shortcuts.rs   the keyboard shortcuts window (F1) and the one list of shortcuts
     ├── import.rs      Import options window; open_import_dialog, apply_import (reads again in its tab, keeping filter and sort)
+    ├── chips.rs       the row of chips above the grid: filter parts, sort, column changes and added columns, each with a ×
     ├── grid.rs        virtualized source grid + filtered/SQL/sort grid, keyboard, header click → select column, header and cell menus, pinned-column overlay, find bar
     ├── sql.rs         SQL workspace: highlighted editor with completions, History and Saved menus
     ├── inspector.rs   right panel: cell, whole row, column and profile, file info, schema, row-group stats

@@ -467,6 +467,64 @@ pub fn icon_menu(
     response
 }
 
+/// Characters of a chip's text; the tooltip has the rest.
+const CHIP_CHARS: usize = 48;
+
+/// A rounded chip above the grid: an icon, the text and a ×. Gives whether
+/// the text was clicked, and whether the × was. `hover` explains the text,
+/// `close_hint` what the × takes away.
+pub fn chip(
+    ui: &mut egui::Ui,
+    glyph: Icon,
+    text: &str,
+    hover: &str,
+    close_hint: &str,
+) -> (bool, bool) {
+    const ICON: f32 = 16.0;
+    let shown = if text.chars().count() > CHIP_CHARS {
+        format!("{}…", text.chars().take(CHIP_CHARS).collect::<String>())
+    } else {
+        text.to_owned()
+    };
+    let mut clicked = false;
+    let mut closed = false;
+    egui::Frame::new()
+        .fill(theme::hover())
+        .corner_radius(theme::CONTROL_HEIGHT / 2.0)
+        .inner_margin(egui::Margin {
+            left: 6,
+            right: 10,
+            top: 2,
+            bottom: 2,
+        })
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = Spacing::Xs.px();
+                let (mark, _) = ui.allocate_exact_size(Vec2::splat(ICON), egui::Sense::hover());
+                icon(ui, mark.center(), glyph, theme::accent());
+                clicked = ui
+                    .add(
+                        egui::Label::new(egui::RichText::new(shown).font(theme::small()))
+                            .sense(egui::Sense::click()),
+                    )
+                    .on_hover_text(hover)
+                    .clicked();
+                closed = ui
+                    .add(
+                        egui::Label::new(
+                            egui::RichText::new("×")
+                                .font(theme::body())
+                                .color(theme::muted()),
+                        )
+                        .sense(egui::Sense::click()),
+                    )
+                    .on_hover_text(close_hint)
+                    .clicked();
+            });
+        });
+    (clicked, closed)
+}
+
 pub fn close_menu(ui: &egui::Ui) {
     ui.memory_mut(|memory| memory.close_popup());
 }

@@ -52,7 +52,7 @@ impl PaviApp {
         if self.find.open && self.dataset.is_some() {
             self.show_find_bar(ui);
         }
-        self.show_filter_chips(ui);
+        self.show_view_chips(ui);
         egui::Frame::new().fill(theme::background()).show(ui, |ui| {
             ui.set_min_size(ui.available_size());
             ui.spacing_mut().item_spacing = Spacing::None.vec(Spacing::None);
