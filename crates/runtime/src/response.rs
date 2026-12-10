@@ -1,6 +1,8 @@
 use anyhow::Error;
 use arrow_array::RecordBatch;
-use parquet_reader::{DataPage, FileChanged, FilteredWindow, ParquetSource, SortMerge};
+use parquet_reader::{
+    DataPage, FileChanged, FilteredWindow, ParquetSource, PartialAggregate, SortMerge,
+};
 use std::sync::{Arc, Mutex};
 
 use crate::{GenerationId, TaskId};
@@ -19,6 +21,9 @@ pub enum PageOutcome {
     /// Rows matching a filter in each row group, in row-group order (see
     /// `RuntimeHandle::submit_match_counts`).
     Counted(Vec<u64>),
+    /// An aggregate over some row groups, to merge with the others' (see
+    /// `RuntimeHandle::submit_aggregated_in`).
+    Aggregated(PartialAggregate),
     /// Rows from a spilled sort, and whether it has handed out every row.
     Merged {
         batches: Vec<RecordBatch>,

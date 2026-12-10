@@ -3166,3 +3166,204 @@ fn computes_spread_and_quantiles_per_group() {
     assert!(error.contains("MEDIAN needs a number column"), "{error}");
     assert!(AggregateFunction::quantile(1.5).is_err());
 }
+
+/// 2,000 rows in 20 row groups of 100: keys with nulls, text, floats with
+/// nulls, decimals and flags, for aggregates read in parts.
+fn grouping_file() -> (TempDir, ParquetSource) {
+    use arrow_array::{BooleanArray, Decimal128Array, Float64Array, Int64Array};
+    let directory = TempDir::new().unwrap();
+    let path = directory.path().join("grouping.parquet");
+    let rows = 0..2_000_i64;
+    let batch = RecordBatch::try_from_iter(vec![
+        (
+            "id",
+            Arc::new(Int64Array::from_iter_values(rows.clone())) as ArrayRef,
+        ),
+        (
+            "bucket",
+            // Later buckets first appear in later row groups.
+            Arc::new(Int32Array::from_iter(rows.clone().map(|id| {
+                (id % 11 != 0).then(|| i32::try_from((id * 7) % (13 + id / 400)).unwrap())
+            }))),
+        ),
+        (
+            "name",
+            Arc::new(StringArray::from_iter(rows.clone().map(|id| {
+                (id % 5 != 0).then(|| format!("name-{}", (id * 31) % 97))
+            }))),
+        ),
+        (
+            "value",
+            Arc::new(Float64Array::from_iter(rows.clone().map(|id| {
+                (id % 3 != 0).then(|| (id as f64).sin() * 1_000.0 + 0.1)
+            }))),
+        ),
+        (
+            "amount",
+            Arc::new(
+                Decimal128Array::from_iter_values(rows.clone().map(|id| i128::from(id) * 37 - 900))
+                    .with_precision_and_scale(12, 2)
+                    .unwrap(),
+            ),
+        ),
+        (
+            "flag",
+            Arc::new(BooleanArray::from_iter(
+                rows.clone().map(|id| Some(id % 4 == 1)),
+            )),
+        ),
+    ])
+    .unwrap();
+    let props = WriterProperties::builder()
+        .set_max_row_group_row_count(Some(100))
+        .build();
+    let mut writer =
+        ArrowWriter::try_new(File::create(&path).unwrap(), batch.schema(), Some(props)).unwrap();
+    writer.write(&batch).unwrap();
+    writer.close().unwrap();
+    (directory, ParquetSource::open(path).unwrap())
+}
+
+/// Asserts `parts` (merged) and `whole` are the same result: the same
+/// groups in the same order, floats equal up to the order of adding.
+fn assert_same_aggregate(parts: &RecordBatch, whole: &RecordBatch, what: &str) {
+    assert_eq!(parts.schema(), whole.schema(), "{what}");
+    assert_eq!(parts.num_rows(), whole.num_rows(), "{what}");
+    for (index, field) in whole.schema().fields().iter().enumerate() {
+        let (left, right) = (parts.column(index), whole.column(index));
+        if field.data_type() == &DataType::Float64 {
+            let left = left
+                .as_any()
+                .downcast_ref::<arrow_array::Float64Array>()
+                .unwrap();
+            let right = right
+                .as_any()
+                .downcast_ref::<arrow_array::Float64Array>()
+                .unwrap();
+            for row in 0..right.len() {
+                assert_eq!(
+                    left.is_null(row),
+                    right.is_null(row),
+                    "{what}: {}",
+                    field.name()
+                );
+                let (a, b) = (left.value(row), right.value(row));
+                assert!(
+                    (a - b).abs() <= 1e-9 * b.abs().max(1.0),
+                    "{what}: {} row {row}: {a} vs {b}",
+                    field.name()
+                );
+            }
+        } else {
+            assert_eq!(left.to_data(), right.to_data(), "{what}: {}", field.name());
+        }
+    }
+}
+
+#[test]
+fn aggregates_read_in_parts_merge_into_the_whole_result() {
+    let (_directory, source) = grouping_file();
+    assert_eq!(source.row_groups().len(), 20);
+    let (id, bucket, name, value, amount, flag) = (0, 1, 2, 3, 4, 5);
+    let expressions = vec![
+        AggregateExpr::count_all(),
+        AggregateExpr::count(name),
+        AggregateExpr::sum(id),
+        AggregateExpr::sum(value),
+        AggregateExpr::sum(amount),
+        AggregateExpr::avg(value),
+        AggregateExpr::avg(amount),
+        AggregateExpr::min(name),
+        AggregateExpr::max(name),
+        AggregateExpr::min(value),
+        AggregateExpr::max(amount),
+        AggregateExpr::count_distinct(name),
+        AggregateExpr::of(AggregateFunction::StdDev, value),
+        AggregateExpr::of(AggregateFunction::VarPop, amount),
+        AggregateExpr::of(AggregateFunction::Median, value),
+    ];
+    let filter = FilterExpr::parse("id >= 150 AND id < 1830").unwrap();
+    let splits: [&[usize]; 4] = [
+        &[0, 20],
+        &[0, 1, 7, 20],
+        &(0..=20).collect::<Vec<_>>(),
+        &[0, 2, 3, 19, 20],
+    ];
+    for group_by in [vec![], vec![bucket], vec![flag, bucket], vec![name]] {
+        let aggregate = AggregateSpec::grouped_by(group_by.clone(), expressions.clone()).unwrap();
+        for filter in [None, Some(&filter)] {
+            let whole = source
+                .read_aggregated(filter, &aggregate, GroupBudget::default(), &|_| false)
+                .unwrap();
+            for split in splits {
+                let mut merged: Option<PartialAggregate> = None;
+                for range in split.windows(2) {
+                    let part = source
+                        .read_partial_aggregate(
+                            filter,
+                            &aggregate,
+                            GroupBudget::default(),
+                            range[0]..range[1],
+                            &|_| false,
+                        )
+                        .unwrap();
+                    match &mut merged {
+                        Some(merged) => merged.merge(part).unwrap(),
+                        None => merged = Some(part),
+                    }
+                }
+                let parts = merged.unwrap().finish().unwrap();
+                let what = format!(
+                    "by {group_by:?}, filter {}, split {split:?}",
+                    filter.is_some()
+                );
+                assert_same_aggregate(&parts, &whole, &what);
+            }
+        }
+    }
+
+    // COUNT(*) alone, from the footer: each part counts its own row groups.
+    let count = AggregateSpec::new([AggregateExpr::count_all()]).unwrap();
+    let mut merged = source
+        .read_partial_aggregate(None, &count, GroupBudget::default(), 0..3, &|_| false)
+        .unwrap();
+    merged
+        .merge(
+            source
+                .read_partial_aggregate(None, &count, GroupBudget::default(), 3..20, &|_| false)
+                .unwrap(),
+        )
+        .unwrap();
+    assert_eq!(
+        crate::value::format_cell(merged.finish().unwrap().column(0).as_ref(), 0),
+        "2000"
+    );
+}
+
+#[test]
+fn merged_parts_keep_to_the_group_budget() {
+    let (_directory, source) = grouping_file();
+    // 100 ids per row group: each part fits 150 groups, the two together don't.
+    let aggregate = AggregateSpec::grouped_by(vec![0], vec![AggregateExpr::count_all()]).unwrap();
+    let budget = GroupBudget::new(150, 8 * 1024 * 1024).unwrap();
+    let part = |range| {
+        source
+            .read_partial_aggregate(None, &aggregate, budget, range, &|_| false)
+            .unwrap()
+    };
+    let mut merged = part(0..1);
+    let error = merged.merge(part(1..2)).unwrap_err();
+    assert!(error.to_string().contains("150 groups"), "{error}");
+
+    // COUNT(DISTINCT) sets that fit apart but not together, by bytes.
+    let distinct = AggregateSpec::new([AggregateExpr::count_distinct(0)]).unwrap();
+    let budget = GroupBudget::new(10, 5_000).unwrap();
+    let part = |range| {
+        source
+            .read_partial_aggregate(None, &distinct, budget, range, &|_| false)
+            .unwrap()
+    };
+    let mut merged = part(0..1);
+    let error = merged.merge(part(1..2)).unwrap_err();
+    assert!(error.to_string().contains("5000 bytes"), "{error}");
+}

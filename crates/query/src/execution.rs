@@ -1,5 +1,5 @@
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     ops::Range,
     sync::{
         Arc, Mutex,
@@ -12,8 +12,8 @@ use anyhow::{Context, Result, bail};
 use arrow_array::RecordBatch;
 use arrow_schema::SchemaRef;
 use parquet_reader::{
-    FilterExpr, FilteredWindow, GroupBudget, PAGE_LEN, ParquetSource, ScanCursor, SortBudget,
-    SortMerge,
+    AggregateSpec, FilterExpr, FilteredWindow, GroupBudget, PAGE_LEN, ParquetSource,
+    PartialAggregate, ScanCursor, SortBudget, SortMerge,
 };
 use pavi_runtime::{
     CancellationToken, GenerationId, PageOutcome, PageTask, Runtime, RuntimeHandle, SortedRead,
@@ -22,19 +22,19 @@ use pavi_runtime::{
 
 use crate::{LogicalPlan, PhysicalPlan, Planner, logical::Output, prep::PrepTask};
 
-/// Workers a chunked `COUNT(*)` ([`ChunkedCount`]) leaves free, for other
-/// reads: in the app, the grid's pages.
-const COUNT_FREE_WORKERS: usize = 2;
-/// Chunks per counting worker, so the workers finish together.
-const COUNT_CHUNKS_PER_WORKER: u64 = 8;
-/// Rows of consecutive row groups one count task reads, at least and at
-/// most: smaller chunks cost more to hand out than to count, larger ones keep
+/// Workers a chunked read ([`ChunkedRead`]) leaves free, for other reads: in
+/// the app, the grid's pages.
+const CHUNK_FREE_WORKERS: usize = 2;
+/// Chunks per reading worker, so the workers finish together.
+const CHUNKS_PER_WORKER: u64 = 8;
+/// Rows of consecutive row groups one chunk's task reads, at least and at
+/// most: smaller chunks cost more to hand out than to read, larger ones keep
 /// a worker from a cancel or other reads for long.
-const MIN_COUNT_CHUNK_ROWS: u64 = 1 << 20;
-const MAX_COUNT_CHUNK_ROWS: u64 = 64 << 20;
-/// How long a waiting caller waits for one count chunk before looking at the
+const MIN_CHUNK_ROWS: u64 = 1 << 20;
+const MAX_CHUNK_ROWS: u64 = 64 << 20;
+/// How long a waiting caller waits for one chunk before looking at the
 /// others, which may have finished first.
-const COUNT_WAIT_SLICE: Duration = Duration::from_millis(10);
+const CHUNK_WAIT_SLICE: Duration = Duration::from_millis(10);
 
 pub struct QueryEngine {
     runtime: RuntimeHandle,
@@ -90,52 +90,96 @@ struct Running {
     /// row groups, kept between reads (made at the first read).
     scan_cursor: Option<Arc<Mutex<ScanCursor>>>,
     aggregate_submitted: bool,
-    /// A query that only counts the rows its filter passes, being counted.
-    count: Option<ChunkedCount>,
+    /// An aggregate read in chunks on several workers.
+    chunked: Option<ChunkedRead>,
 }
 
-/// `SELECT COUNT(*) … WHERE …`: the filter's matches counted in chunks of
-/// row groups on several workers at once, as the grid's match count, and
-/// added up. A general aggregate reads on one worker and copies the rows that
-/// pass the filter; a count needs neither, and row groups the statistics
-/// settle aren't read at all.
-struct ChunkedCount {
-    filter: FilterExpr,
+/// An aggregate read in chunks of row groups on several workers at once.
+/// `SELECT COUNT(*) … WHERE …` counts the filter's matches as the grid's
+/// match count does, and adds them up: it copies no rows, and row groups the
+/// statistics settle aren't read at all. Any other aggregate (except those
+/// that keep every value: `MEDIAN`, the quantiles) computes each chunk's
+/// groups and merges them in file order, so groups come in the order of their
+/// first rows, as from one pass (ADR 0035).
+struct ChunkedRead {
+    work: ChunkWork,
     chunks: Vec<Range<usize>>,
     next_chunk: usize,
-    /// At most this many chunks are counted at once.
+    /// At most this many chunks are read at once.
     parallel: usize,
-    /// Chunks being counted: the rows in the chunk, its first source row, its task.
-    running: Vec<(u64, u64, PageTask)>,
-    matches: u64,
-    /// Source rows in the chunks counted so far.
+    /// Chunks being read: the chunk's index, its rows, its first source row,
+    /// its task.
+    running: Vec<(usize, u64, u64, PageTask)>,
+    /// Source rows in the chunks finished so far.
     counted_rows: u64,
-    /// The task of the last chunk counted, for the result batch.
+    /// The task of the last chunk finished, for the result batch.
     last_task: Option<TaskId>,
 }
 
-impl ChunkedCount {
-    fn new(source: &ParquetSource, filter: FilterExpr, workers: usize) -> Self {
-        let parallel = workers.saturating_sub(COUNT_FREE_WORKERS).max(1);
-        let chunk_rows = (source.row_count() / (parallel as u64 * COUNT_CHUNKS_PER_WORKER))
-            .clamp(MIN_COUNT_CHUNK_ROWS, MAX_COUNT_CHUNK_ROWS);
-        Self::with_chunk_rows(source, filter, parallel, chunk_rows)
+enum ChunkWork {
+    Count {
+        filter: FilterExpr,
+        matches: u64,
+    },
+    Aggregate {
+        filter: Option<FilterExpr>,
+        aggregate: AggregateSpec,
+        budget: GroupBudget,
+        /// The chunks before `next_merge`, merged.
+        merged: Option<Box<PartialAggregate>>,
+        /// Chunks finished before an earlier one, by index. A chunk is only
+        /// started within `parallel` of `next_merge`, so these, the running
+        /// ones and `merged` are at most `parallel + 1` group budgets.
+        waiting: BTreeMap<usize, PartialAggregate>,
+        next_merge: usize,
+    },
+}
+
+impl ChunkedRead {
+    fn count(source: &ParquetSource, filter: FilterExpr, workers: usize) -> Self {
+        Self::new(source, ChunkWork::Count { filter, matches: 0 }, workers)
+    }
+
+    /// `None` when the source makes one chunk: it is read as one task.
+    fn aggregate(
+        source: &ParquetSource,
+        filter: Option<FilterExpr>,
+        aggregate: AggregateSpec,
+        budget: GroupBudget,
+        workers: usize,
+    ) -> Option<Self> {
+        let work = ChunkWork::Aggregate {
+            filter,
+            aggregate,
+            budget,
+            merged: None,
+            waiting: BTreeMap::new(),
+            next_merge: 0,
+        };
+        let read = Self::new(source, work, workers);
+        (read.chunks.len() > 1).then_some(read)
+    }
+
+    fn new(source: &ParquetSource, work: ChunkWork, workers: usize) -> Self {
+        let parallel = workers.saturating_sub(CHUNK_FREE_WORKERS).max(1);
+        let chunk_rows = (source.row_count() / (parallel as u64 * CHUNKS_PER_WORKER))
+            .clamp(MIN_CHUNK_ROWS, MAX_CHUNK_ROWS);
+        Self::with_chunk_rows(source, work, parallel, chunk_rows)
     }
 
     fn with_chunk_rows(
         source: &ParquetSource,
-        filter: FilterExpr,
+        work: ChunkWork,
         parallel: usize,
         chunk_rows: u64,
     ) -> Self {
         let chunks = source.row_group_chunks(chunk_rows);
         Self {
-            filter,
+            work,
             parallel: parallel.clamp(1, chunks.len().max(1)),
             chunks,
             next_chunk: 0,
             running: Vec::new(),
-            matches: 0,
             counted_rows: 0,
             last_task: None,
         }
@@ -163,27 +207,50 @@ impl ChunkedCount {
                 .filter_map(|index| row_groups.get(index))
                 .map(|info| info.row_count)
                 .sum::<u64>();
-            match runtime.submit_match_counts_in(
-                Arc::clone(source),
-                self.filter.clone(),
-                chunk,
-                generation_id,
-            ) {
+            let submitted = match &self.work {
+                ChunkWork::Count { filter, .. } => runtime.submit_match_counts_in(
+                    Arc::clone(source),
+                    filter.clone(),
+                    chunk,
+                    generation_id,
+                ),
+                ChunkWork::Aggregate {
+                    filter,
+                    aggregate,
+                    budget,
+                    next_merge,
+                    ..
+                } => {
+                    // A chunk far ahead of the merge would wait, holding its groups.
+                    if self.next_chunk >= next_merge + self.parallel {
+                        break;
+                    }
+                    runtime.submit_aggregated_in(
+                        Arc::clone(source),
+                        filter.clone(),
+                        aggregate.clone(),
+                        *budget,
+                        chunk,
+                        generation_id,
+                    )
+                }
+            };
+            match submitted {
                 Ok(task) => {
-                    self.running.push((rows, first_row, task));
+                    self.running.push((self.next_chunk, rows, first_row, task));
                     self.next_chunk += 1;
                 }
                 Err(SubmitError::QueueFull) => break,
-                Err(error) => return Err(error).context("submit a COUNT(*) chunk"),
+                Err(error) => return Err(error).context("submit an aggregate's chunk"),
             }
         }
         Ok(())
     }
 
-    /// Takes the counts of the chunks that have finished.
+    /// Takes the results of the chunks that have finished.
     fn collect(&mut self) -> Result<()> {
         let mut index = 0;
-        while let Some((_, _, task)) = self.running.get(index) {
+        while let Some((_, _, _, task)) = self.running.get(index) {
             match task.try_recv() {
                 Ok(response) => self.finish_chunk(index, response)?,
                 Err(TryRecvError::Empty) => index += 1,
@@ -198,7 +265,7 @@ impl ChunkedCount {
     /// Waits up to `timeout` for the oldest chunk, or sleeps when none runs
     /// (the queue was full).
     fn wait(&mut self, timeout: Duration) -> Result<()> {
-        let Some((_, _, task)) = self.running.first() else {
+        let Some((_, _, _, task)) = self.running.first() else {
             std::thread::sleep(timeout);
             return Ok(());
         };
@@ -212,22 +279,67 @@ impl ChunkedCount {
     }
 
     fn finish_chunk(&mut self, index: usize, response: pavi_runtime::PageResponse) -> Result<()> {
-        let (rows, _, _) = self.running.remove(index);
-        match response.outcome {
-            PageOutcome::Counted(counts) => {
-                self.matches = self
-                    .matches
+        let (chunk, rows, _, _) = self.running.remove(index);
+        match (response.outcome, &mut self.work) {
+            (PageOutcome::Counted(counts), ChunkWork::Count { matches, .. }) => {
+                *matches = matches
                     .checked_add(counts.iter().sum::<u64>())
                     .context("COUNT overflow")?;
-                self.counted_rows += rows;
-                self.last_task = Some(response.task_id);
-                Ok(())
             }
-            PageOutcome::Cancelled => bail!("query task {} was cancelled", response.task_id.0),
-            PageOutcome::ReadFailed(error) => {
-                Err(error).context(format!("query task {} failed", response.task_id.0))
+            (
+                PageOutcome::Aggregated(part),
+                ChunkWork::Aggregate {
+                    merged,
+                    waiting,
+                    next_merge,
+                    ..
+                },
+            ) => {
+                waiting.insert(chunk, part);
+                while let Some(part) = waiting.remove(next_merge) {
+                    match merged {
+                        Some(merged) => merged.merge(part)?,
+                        None => *merged = Some(Box::new(part)),
+                    }
+                    *next_merge += 1;
+                }
             }
-            _ => bail!("runtime returned another task's outcome for a COUNT(*) chunk"),
+            (PageOutcome::Cancelled, _) => {
+                bail!("query task {} was cancelled", response.task_id.0)
+            }
+            (PageOutcome::ReadFailed(error), _) => {
+                return Err(error).context(format!("query task {} failed", response.task_id.0));
+            }
+            _ => bail!("runtime returned another task's outcome for an aggregate's chunk"),
+        }
+        self.counted_rows += rows;
+        self.last_task = Some(response.task_id);
+        Ok(())
+    }
+
+    /// The aggregate's result once every chunk is done.
+    fn result(
+        &mut self,
+        source: &ParquetSource,
+        plan_aggregate: &AggregateSpec,
+        budget: GroupBudget,
+    ) -> Result<RecordBatch> {
+        match &mut self.work {
+            ChunkWork::Count { matches, .. } => {
+                source.counted_rows_result(plan_aggregate, budget, *matches)
+            }
+            ChunkWork::Aggregate {
+                merged, waiting, ..
+            } => {
+                if !waiting.is_empty() {
+                    bail!("an aggregate's chunk was left unmerged");
+                }
+                merged
+                    .take()
+                    .map(|merged| *merged)
+                    .context("an aggregate read no chunks")?
+                    .finish()
+            }
         }
     }
 
@@ -236,7 +348,7 @@ impl ChunkedCount {
         let in_flight = self
             .running
             .iter()
-            .map(|(rows, first_row, task)| {
+            .map(|(_, rows, first_row, task)| {
                 task.progress()
                     .scanned_rows()
                     .saturating_sub(*first_row)
@@ -247,7 +359,7 @@ impl ChunkedCount {
     }
 
     fn cancel(&self) {
-        for (_, _, task) in &self.running {
+        for (_, _, _, task) in &self.running {
             task.cancel();
         }
     }
@@ -662,7 +774,7 @@ impl Running {
             skipped: 0,
             scan_cursor: None,
             aggregate_submitted: false,
-            count: None,
+            chunked: None,
         }
     }
 
@@ -683,8 +795,8 @@ impl Running {
     /// or aggregate scan is running. It is a position in the file: divide by the
     /// file's row count for a fraction.
     pub fn scanned_rows(&self) -> Option<u64> {
-        if let Some(count) = &self.count {
-            return Some(count.scanned_rows());
+        if let Some(chunked) = &self.chunked {
+            return Some(chunked.scanned_rows());
         }
         let task = self.pending.as_ref()?;
         match self.in_flight.as_ref()? {
@@ -700,9 +812,9 @@ impl Running {
         self.pending
             .as_ref()
             .or_else(|| {
-                self.count
+                self.chunked
                     .as_ref()
-                    .and_then(|count| count.running.first().map(|(_, _, task)| task))
+                    .and_then(|chunked| chunked.running.first().map(|(_, _, _, task)| task))
             })
             .map(PageTask::cancellation_token)
     }
@@ -712,34 +824,31 @@ impl Running {
         if let Some(task) = &self.pending {
             task.cancel();
         }
-        if let Some(count) = &self.count {
-            count.cancel();
+        if let Some(chunked) = &self.chunked {
+            chunked.cancel();
         }
     }
 
-    /// Moves a chunked count on: takes the chunks that finished, submits
+    /// Moves a chunked read on: takes the chunks that finished, submits
     /// more, and waits for them until `deadline` (not at all without one).
-    /// `true` once the count is done and its result buffered.
-    fn drive_count(&mut self, deadline: Option<Instant>) -> Result<bool> {
+    /// `true` once the read is done and its result buffered.
+    fn drive_chunked(&mut self, deadline: Option<Instant>) -> Result<bool> {
         loop {
-            let Some(count) = self.count.as_mut() else {
+            let Some(chunked) = self.chunked.as_mut() else {
                 return Ok(true);
             };
-            count.collect()?;
-            count.submit(&self.runtime, &self.plan.source, self.generation_id)?;
-            if count.is_done() {
-                let (matches, task_id) = (count.matches, count.last_task);
-                self.count = None;
-                self.finished = true;
+            chunked.collect()?;
+            chunked.submit(&self.runtime, &self.plan.source, self.generation_id)?;
+            if chunked.is_done() {
                 let aggregate = self
                     .plan
                     .aggregate
                     .as_ref()
-                    .context("a COUNT(*) query lost its aggregate")?;
-                let batch =
-                    self.plan
-                        .source
-                        .counted_rows_result(aggregate, self.group_budget, matches)?;
+                    .context("a chunked aggregate lost its aggregate")?;
+                let batch = chunked.result(&self.plan.source, aggregate, self.group_budget)?;
+                let task_id = chunked.last_task;
+                self.chunked = None;
+                self.finished = true;
                 self.buffered
                     .push_back((task_id.unwrap_or(TaskId(0)), batch));
                 return Ok(true);
@@ -751,7 +860,7 @@ impl Running {
             if left.is_zero() {
                 return Ok(false);
             }
-            count.wait(left.min(COUNT_WAIT_SLICE))?;
+            chunked.wait(left.min(CHUNK_WAIT_SLICE))?;
         }
     }
 
@@ -773,8 +882,8 @@ impl Running {
             if self.finished {
                 return Ok(None);
             }
-            if self.count.is_some() {
-                while !self.drive_count(Some(Instant::now() + COUNT_WAIT_SLICE))? {}
+            if self.chunked.is_some() {
+                while !self.drive_chunked(Some(Instant::now() + CHUNK_WAIT_SLICE))? {}
                 continue;
             }
 
@@ -809,7 +918,9 @@ impl Running {
                     finished,
                 } => self.buffer_skipped(rows, next_row, finished, in_flight)?,
                 PageOutcome::Counted(_) => bail!("runtime returned match counts for a query read"),
-                PageOutcome::Checked(_) | PageOutcome::FoundText(_) => {
+                PageOutcome::Checked(_)
+                | PageOutcome::FoundText(_)
+                | PageOutcome::Aggregated(_) => {
                     bail!("runtime returned another task's outcome for a query read")
                 }
                 PageOutcome::Cancelled => bail!("query task {} was cancelled", response.task_id.0),
@@ -852,8 +963,8 @@ impl Running {
             if self.finished {
                 return Ok(QueryPoll::Finished);
             }
-            if self.count.is_some() {
-                if self.drive_count(deadline)? {
+            if self.chunked.is_some() {
+                if self.drive_chunked(deadline)? {
                     continue;
                 }
                 return Ok(QueryPoll::Pending);
@@ -911,7 +1022,9 @@ impl Running {
                     finished,
                 } => self.buffer_skipped(rows, next_row, finished, in_flight)?,
                 PageOutcome::Counted(_) => bail!("runtime returned match counts for a query read"),
-                PageOutcome::Checked(_) | PageOutcome::FoundText(_) => {
+                PageOutcome::Checked(_)
+                | PageOutcome::FoundText(_)
+                | PageOutcome::Aggregated(_) => {
                     bail!("runtime returned another task's outcome for a query read")
                 }
                 PageOutcome::Cancelled => bail!("query task {} was cancelled", response.task_id.0),
@@ -1162,11 +1275,33 @@ impl Running {
             if aggregate.counts_rows_only()
                 && let Some(filter) = &self.plan.filter
             {
-                self.count = Some(ChunkedCount::new(
+                self.chunked = Some(ChunkedRead::count(
                     &self.plan.source,
                     filter.clone(),
                     self.runtime.worker_count(),
                 ));
+                self.aggregate_submitted = true;
+                self.scheduled_reads += 1;
+                return Ok(());
+            }
+            // COUNT(*) alone comes from the footer; MEDIAN and the quantiles
+            // keep every value, which chunks would hold several times over.
+            let reads_rows = self.plan.filter.is_some() || !aggregate.counts_rows_only();
+            let keeps_values = aggregate
+                .expressions()
+                .iter()
+                .any(|expression| expression.function().keeps_values());
+            if reads_rows
+                && !keeps_values
+                && let Some(chunked) = ChunkedRead::aggregate(
+                    &self.plan.source,
+                    self.plan.filter.clone(),
+                    aggregate.clone(),
+                    self.group_budget,
+                    self.runtime.worker_count(),
+                )
+            {
+                self.chunked = Some(chunked);
                 self.aggregate_submitted = true;
                 self.scheduled_reads += 1;
                 return Ok(());
@@ -2438,6 +2573,63 @@ mod tests {
     }
 
     #[test]
+    fn an_aggregate_read_in_chunks_matches_one_pass_over_the_rows() {
+        let (_dir, source, _path) = source();
+        let runtime = Runtime::new(RuntimeConfig {
+            worker_count: 4,
+            queue_capacity: 2,
+        })
+        .unwrap();
+        let budget = GroupBudget::default();
+        for text in [
+            "SELECT enabled, COUNT(*), SUM(value), MIN(id), MAX(id), AVG(value) \
+             FROM dataset GROUP BY enabled",
+            "SELECT value, COUNT(*) FROM dataset WHERE id > 1500 AND id < 3200 GROUP BY value",
+            "SELECT COUNT(DISTINCT value), SUM(id), STDDEV(value) FROM dataset WHERE id > 100",
+            "SELECT SUM(value) FROM dataset",
+        ] {
+            let logical = crate::SqlAst::parse(text)
+                .unwrap()
+                .to_logical_plan(Arc::clone(&source))
+                .unwrap();
+            let physical = Planner::plan(&logical).unwrap();
+            let aggregate = physical.aggregate.clone().unwrap();
+            let whole = source
+                .read_aggregated(physical.filter.as_ref(), &aggregate, budget, &|_| false)
+                .unwrap();
+            // Too few rows for chunks of a million: one task reads it all.
+            assert!(ChunkedRead::aggregate(&source, None, aggregate.clone(), budget, 4).is_none());
+
+            // Five chunks of one row group, three at a time.
+            let work = ChunkWork::Aggregate {
+                filter: physical.filter.clone(),
+                aggregate: aggregate.clone(),
+                budget,
+                merged: None,
+                waiting: BTreeMap::new(),
+                next_merge: 0,
+            };
+            let mut read = ChunkedRead::with_chunk_rows(&source, work, 3, 1_000);
+            assert_eq!(read.chunks.len(), 5);
+            while !read.is_done() {
+                read.collect().unwrap();
+                read.submit(&runtime.handle(), &source, GenerationId(2))
+                    .unwrap();
+                // Parts waiting for an earlier chunk and chunks running stay
+                // within one window of chunks.
+                let ChunkWork::Aggregate { waiting, .. } = &read.work else {
+                    unreachable!()
+                };
+                assert!(read.running.len() + waiting.len() <= 3, "{text}");
+                read.wait(Duration::from_millis(5)).unwrap();
+            }
+            assert_eq!(read.counted_rows, 4_106);
+            let parts = read.result(&source, &aggregate, budget).unwrap();
+            assert_eq!(parts, whole, "{text}");
+        }
+    }
+
+    #[test]
     fn a_filtered_count_is_counted_in_chunks_like_the_general_aggregate() {
         let (_dir, source, _path) = source();
         // More workers than chunks can use, a queue too short for them all.
@@ -2485,8 +2677,11 @@ mod tests {
                 "SELECT COUNT(*) FROM dataset WHERE {filter}"
             )))
             .unwrap();
-            let mut count =
-                ChunkedCount::with_chunk_rows(&source, physical.filter.clone().unwrap(), 3, 1_000);
+            let work = ChunkWork::Count {
+                filter: physical.filter.clone().unwrap(),
+                matches: 0,
+            };
+            let mut count = ChunkedRead::with_chunk_rows(&source, work, 3, 1_000);
             assert_eq!(count.chunks.len(), 5);
             while !count.is_done() {
                 count.collect().unwrap();
@@ -2496,7 +2691,10 @@ mod tests {
                 assert!(count.running.len() <= 3);
                 count.wait(Duration::from_millis(5)).unwrap();
             }
-            assert_eq!(count.matches, expected as u64, "{filter}");
+            let ChunkWork::Count { matches, .. } = count.work else {
+                unreachable!()
+            };
+            assert_eq!(matches, expected as u64, "{filter}");
             assert_eq!(count.counted_rows, 4_106);
         }
 

@@ -66,7 +66,7 @@ pub(crate) use group::{
     Accumulator, DECIMAL128_LIMIT, Scalar, aggregate_output_type, build_array, decimal_divisor,
     scalar_at, scalar_compare,
 };
-pub use group::{aggregate_output_schema, check_aggregate};
+pub use group::{PartialAggregate, aggregate_output_schema, check_aggregate};
 pub(crate) use read::GuardedReader;
 pub use scan::{FilteredWindow, ScanCursor};
 pub use sorted::{SortOutput, check_sort};

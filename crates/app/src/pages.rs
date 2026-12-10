@@ -113,6 +113,7 @@ impl SourcePages {
                     | PageOutcome::Batches(_)
                     | PageOutcome::Filtered(_)
                     | PageOutcome::Counted(_)
+                    | PageOutcome::Aggregated(_)
                     | PageOutcome::Checked(_)
                     | PageOutcome::FoundText(_)
                     | PageOutcome::Skipped { .. }

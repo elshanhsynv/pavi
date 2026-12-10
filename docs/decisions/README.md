@@ -60,3 +60,4 @@ What gets easier, what gets harder, what we must keep doing because of this.
 | [0032](0032-theme-presets.md) | Four presets (GNOME, Sepia, Ocean, High contrast) change the grounds and text in dark and light; every contrast test runs over all 80 palettes |
 | [0033](0033-wgpu-renderer.md) | wgpu draws the window (Vulkan, then DirectX 12 on Windows; Metal on macOS) on the integrated GPU with small memory blocks; OpenGL through glow when none can start |
 | [0034](0034-opengl-first-on-windows.md) | On Windows wgpu starts on OpenGL, then Vulkan, then DirectX 12: Vulkan and DirectX 12 took 0.75–2 s to open the window once the graphics had been idle, OpenGL ~140 ms |
+| [0035](0035-group-by-in-chunks.md) | Aggregates are read in chunks of row groups on all workers but two and merged in file order, so groups keep their order; MEDIAN and the quantiles stay on one worker |
