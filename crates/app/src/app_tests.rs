@@ -3606,6 +3606,52 @@ fn zoom_is_restored_bounded_and_saved() {
 }
 
 #[test]
+fn ctrl_comma_opens_preferences_and_esc_closes_them() {
+    let (_directory, source, path) = source(4);
+    let mut app = make_app(source, path);
+    let ctx = egui::Context::default();
+    let press = |key, modifiers| egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    };
+    let _ = ctx.run(
+        grid_frame(0.0, vec![press(egui::Key::Comma, egui::Modifiers::COMMAND)]),
+        |ctx| app.handle_global_shortcuts(ctx),
+    );
+    assert!(app.show_preferences);
+    let mut output = None;
+    // A window lays itself out in its first frame and shows in the next.
+    for time in [0.1, 0.15] {
+        output = Some(ctx.run(grid_frame(time, vec![]), |ctx| {
+            app.show_preferences_window(ctx);
+        }));
+    }
+    let texts = output
+        .unwrap()
+        .shapes
+        .into_iter()
+        .filter_map(|shape| match shape.shape {
+            egui::Shape::Text(text) => Some(text.galley.job.text.clone()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    for label in ["Appearance", "Theme", "Style", "Accent", "Zoom", "100%"] {
+        assert!(
+            texts.iter().any(|text| text == label),
+            "{label} in {texts:?}"
+        );
+    }
+    let _ = ctx.run(
+        grid_frame(0.2, vec![press(egui::Key::Escape, egui::Modifiers::NONE)]),
+        |ctx| app.show_preferences_window(ctx),
+    );
+    assert!(!app.show_preferences);
+}
+
+#[test]
 fn f1_opens_the_shortcuts_list() {
     let (_directory, source, path) = source(4);
     let mut app = make_app(source, path);

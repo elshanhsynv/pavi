@@ -211,6 +211,8 @@ pub(crate) struct PaviApp {
     zoom_applied: Option<f32>,
     /// The keyboard shortcuts window (F1).
     show_shortcuts: bool,
+    /// The Preferences dialog is open.
+    show_preferences: bool,
     /// The filter and sort to restore once the open tab's file has opened.
     pending_view: Option<TabView>,
     /// A message shown above the grid until dismissed (a crash last time).
@@ -490,6 +492,7 @@ impl PaviApp {
             status: "Choose a Parquet file to begin".to_string(),
             zoom_applied: None,
             show_shortcuts: false,
+            show_preferences: false,
             pending_view: None,
             notice: None,
             import_dialog: None,
@@ -679,6 +682,9 @@ impl PaviApp {
             || find_key(egui::Modifiers::COMMAND, egui::Key::Slash)
         {
             self.show_shortcuts = !self.show_shortcuts;
+        }
+        if find_key(egui::Modifiers::COMMAND, egui::Key::Comma) {
+            self.show_preferences = !self.show_preferences;
         }
         if self.find.open {
             if find_key(egui::Modifiers::SHIFT, egui::Key::F3) {
@@ -3326,6 +3332,7 @@ impl eframe::App for PaviApp {
         self.show_compare_window(ctx);
         self.show_import_window(ctx);
         ui::shortcuts::window(ctx, &mut self.show_shortcuts);
+        self.show_preferences_window(ctx);
         let totals = self
             .selection_totals()
             .and_then(|totals| Some((totals.short_text()?, totals.long_text()?)));

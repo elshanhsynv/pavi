@@ -431,7 +431,7 @@ fn series_field(
 }
 
 /// One "label  control" row of the chart form.
-pub(super) fn field(ui: &mut egui::Ui, label: &str, body: impl FnOnce(&mut egui::Ui)) {
+pub(in crate::app) fn field(ui: &mut egui::Ui, label: &str, body: impl FnOnce(&mut egui::Ui)) {
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(
             egui::vec2(FIELD_LABEL_WIDTH, theme::CONTROL_HEIGHT),
