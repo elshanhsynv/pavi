@@ -772,6 +772,10 @@ impl PaviApp {
             ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("filter_search")));
         }
         if self.dataset.is_some() && find_key(egui::Modifiers::COMMAND, egui::Key::G) {
+            // Rows are in the grid: the Chart view has none to go to.
+            if self.workspace == Workspace::Chart {
+                self.workspace = Workspace::Grid;
+            }
             ctx.memory_mut(|memory| memory.request_focus(ui::status::jump_box_id()));
         }
     }
@@ -3335,49 +3339,43 @@ impl eframe::App for PaviApp {
         let totals = self
             .selection_totals()
             .and_then(|totals| Some((totals.short_text()?, totals.long_text()?)));
-        let compression = self
-            .dataset
-            .as_ref()
-            .map(|dataset| dataset.source.compression());
-        let jump =
-            ui::status::show(
-                ctx,
-                ui::status::StatusBar {
-                    status: &self.status,
-                    activity: self.active_task_label(),
-                    progress: self.scan_fraction(),
-                    has_error: matches!(self.grid.loading, LoadState::Error(_))
-                        || self.filter_error.is_some()
-                        || self.sql_error.is_some(),
-                    selection: self.grid.selection.map(|(row, column)| {
-                        let (rows, columns) = self
-                            .grid
-                            .selection_range
-                            .map_or((1, 1), crate::state::SelectionRange::size);
-                        ui::status::SelectionSummary {
-                            row,
-                            column: self
-                                .display_column_name(column)
-                                .unwrap_or_else(|| format!("column {}", column + 1)),
-                            rows,
-                            columns,
-                            totals: totals.clone(),
-                        }
+        let jump = ui::status::show(
+            ctx,
+            ui::status::StatusBar {
+                status: &self.status,
+                activity: self.active_task_label(),
+                progress: self.scan_fraction(),
+                has_error: matches!(self.grid.loading, LoadState::Error(_))
+                    || self.filter_error.is_some()
+                    || self.sql_error.is_some(),
+                rows_shown: self.workspace != Workspace::Chart,
+                selection: self.grid.selection.map(|(row, column)| {
+                    let (rows, columns) = self
+                        .grid
+                        .selection_range
+                        .map_or((1, 1), crate::state::SelectionRange::size);
+                    ui::status::SelectionSummary {
+                        row,
+                        column: self
+                            .display_column_name(column)
+                            .unwrap_or_else(|| format!("column {}", column + 1)),
+                        rows,
+                        columns,
+                        totals: totals.clone(),
+                    }
+                }),
+                // Row groups and compression are the file's own facts,
+                // in the Inspector's File section.
+                dataset: self.dataset.as_ref().map(|_| ui::status::DatasetSummary {
+                    rows: self.filtered.as_ref().map_or(self.grid.rows, |filtered| {
+                        filtered.total().unwrap_or_else(|| filtered.received_rows())
                     }),
-                    dataset: self.dataset.as_ref().zip(compression).map(
-                        |(dataset, compression)| ui::status::DatasetSummary {
-                            rows: self.filtered.as_ref().map_or(self.grid.rows, |filtered| {
-                                filtered.total().unwrap_or_else(|| filtered.received_rows())
-                            }),
-                            columns: self.grid.columns,
-                            row_groups: dataset.source.row_groups().len(),
-                            compression,
-                        },
-                    ),
-                    path: self.dataset.as_ref().map(|dataset| dataset.path.as_path()),
-                    jump_input: &mut self.jump_row_input,
-                },
-            );
+                    columns: self.grid.columns,
+                }),
+                path: self.dataset.as_ref().map(|dataset| dataset.path.as_path()),
+                jump_input: &mut self.jump_row_input,
+            },
+        );
         if jump {
             self.jump_to_input();
         }

@@ -339,7 +339,7 @@ impl PaviApp {
             };
             if ui
                 .add_enabled_ui(self.can_undo_view(), |ui| {
-                    widgets::tool_button(ui, None, "Undo", false)
+                    widgets::tool_button(ui, Some(Icon::Undo), "Undo", false)
                 })
                 .inner
                 .on_hover_text(format!("{undo} (Ctrl+Z)"))
@@ -351,7 +351,7 @@ impl PaviApp {
             let redo = self.view_history.redo_label().filter(|_| shown.is_some());
             if ui
                 .add_enabled_ui(redo.is_some(), |ui| {
-                    widgets::tool_button(ui, None, "Redo", false)
+                    widgets::tool_button(ui, Some(Icon::Redo), "Redo", false)
                 })
                 .inner
                 .on_hover_text(format!(

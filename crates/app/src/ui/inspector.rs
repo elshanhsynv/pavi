@@ -59,7 +59,8 @@ impl PaviApp {
         widgets::section(ui, "Cell", "", true, |ui| {
             let Some(cell) = &selected_cell else {
                 ui.label(
-                    RichText::new("Click a cell to see its full value.").color(theme::muted()),
+                    RichText::new("Click a cell to see its value, its row and its column.")
+                        .color(theme::muted()),
                 );
                 return;
             };
@@ -103,145 +104,151 @@ impl PaviApp {
             }
         });
 
-        let row_note = row_view
-            .as_ref()
-            .map(|view| format!("{} columns", view.fields.len()))
-            .unwrap_or_default();
-        widgets::section(ui, "Row", &row_note, true, |ui| {
-            let Some(view) = &row_view else {
-                ui.label(
-                    RichText::new("Click a cell to see its whole row, one column per line.")
-                        .color(theme::muted()),
-                );
-                return;
-            };
-            let selected = self.grid.selection.map(|(_, column)| column);
-            egui::ScrollArea::vertical()
-                .id_salt("inspector_row")
-                .max_height(ROW_SECTION_HEIGHT)
-                .auto_shrink([false, true])
-                .show_rows(
-                    ui,
-                    theme::DETAIL_ROW_HEIGHT,
-                    view.fields.len(),
-                    |ui, range| {
-                        for column in range {
-                            let (name, batch_column) = &view.fields[column];
-                            let value = view.batch.column(*batch_column);
-                            let text =
-                                format_cell_with_limit(value.as_ref(), view.offset, CELL_LIMIT);
-                            if field_row(ui, name, &text, selected == Some(column)).clicked() {
-                                select_field = Some((view.row, column));
-                            }
-                        }
-                    },
-                );
-        });
-
-        widgets::section(ui, "Column", "", true, |ui| {
-            let Some(index) = selected_column else {
-                ui.label(
-                    RichText::new("Click a cell to see its column's statistics.")
-                        .color(theme::muted()),
-                );
-                return;
-            };
-            let Some(column) = metadata.columns().get(index) else {
-                ui.label(
-                    RichText::new("This result column has no file metadata.").color(theme::muted()),
-                );
-                return;
-            };
-            let summary = column_summary(column);
-            widgets::detail(ui, "Name", &summary.name);
-            widgets::detail(ui, "Position", (summary.index + 1).to_string());
-            widgets::detail(ui, "Type", &summary.data_type);
-            widgets::detail(
-                ui,
-                "Nulls",
-                match (summary.nullable, summary.null_count) {
-                    (false, _) => "Not allowed".to_owned(),
-                    (true, Some(count)) => theme::number(count),
-                    (true, None) => "Allowed, count not stored".to_owned(),
-                },
-            );
-            widgets::detail(
-                ui,
-                "Statistics",
-                format!(
-                    "In {} of {} row groups",
-                    summary.available_statistics, summary.row_groups
-                ),
-            );
-            ui.add_space(Spacing::Sm.px());
-            if self.profile.loading() && self.profile.column == Some(index) {
-                ui.horizontal(|ui| {
-                    widgets::spinner(ui, Some(12.0));
-                    ui.label(RichText::new(&self.profile.status).color(theme::muted()));
-                    if ui.button("Cancel").clicked() {
-                        cancel_profile = true;
-                    }
-                });
-            } else if !parquet_reader::types::is_comparable(&column.data_type) {
-                ui.label(
-                    RichText::new("Profiling needs a column of plain values.")
-                        .font(theme::small())
-                        .color(theme::muted()),
-                );
-            } else if widgets::tool_button(ui, Some(Icon::Chart), "Profile this column", false)
-                .on_hover_text("Scan the column for nulls, distinct values and distribution")
-                .clicked()
-            {
-                start_profile = Some(index);
-            }
-            if let Some(error) = &self.profile.error {
-                widgets::error(ui, error);
-            }
-            if let Some(profile) = &self.profile.result
-                && let Some(value) = super::profile::show(ui, profile, super::charts::draw_chart)
-            {
-                filter_value = Some((profile.name.clone(), value));
-            }
-            if parquet_reader::value::is_nested(&column.data_type) {
-                ui.add_space(Spacing::Sm.px());
-                ui.label(
-                    RichText::new("A nested column has no single min and max per row group.")
-                        .font(theme::small())
-                        .color(theme::muted()),
-                );
-            } else if !column.row_group_statistics.is_empty() {
-                ui.add_space(Spacing::Sm.px());
-                ui.label(
-                    RichText::new("Min and max per row group")
-                        .font(theme::small())
-                        .color(theme::muted()),
-                );
+        // Before a cell is clicked, the Cell section alone says what these show.
+        if selected_cell.is_some() {
+            let row_note = row_view
+                .as_ref()
+                .map(|view| format!("{} columns", view.fields.len()))
+                .unwrap_or_default();
+            widgets::section(ui, "Row", &row_note, true, |ui| {
+                let Some(view) = &row_view else {
+                    ui.label(
+                        RichText::new("Click a cell to see its whole row, one column per line.")
+                            .color(theme::muted()),
+                    );
+                    return;
+                };
+                let selected = self.grid.selection.map(|(_, column)| column);
                 egui::ScrollArea::vertical()
-                    .id_salt("inspector_statistics")
-                    .max_height(132.0)
+                    .id_salt("inspector_row")
+                    .max_height(ROW_SECTION_HEIGHT)
+                    .auto_shrink([false, true])
                     .show_rows(
                         ui,
                         theme::DETAIL_ROW_HEIGHT,
-                        column.row_group_statistics.len(),
-                        |ui, rows| {
-                            for row_group in rows {
+                        view.fields.len(),
+                        |ui, range| {
+                            for column in range {
+                                let (name, batch_column) = &view.fields[column];
+                                let value = view.batch.column(*batch_column);
                                 let text =
-                                    column.row_group_statistics[row_group].as_ref().map_or_else(
-                                        || "not stored".to_owned(),
-                                        |statistics| {
-                                            format!(
-                                                "{} to {}",
-                                                statistics.min.as_deref().unwrap_or("?"),
-                                                statistics.max.as_deref().unwrap_or("?"),
-                                            )
-                                        },
-                                    );
-                                widgets::detail(ui, &format!("Group {row_group}"), text);
+                                    format_cell_with_limit(value.as_ref(), view.offset, CELL_LIMIT);
+                                if field_row(ui, name, &text, selected == Some(column)).clicked() {
+                                    select_field = Some((view.row, column));
+                                }
                             }
                         },
                     );
-            }
-        });
+            });
+
+            widgets::section(ui, "Column", "", true, |ui| {
+                let Some(index) = selected_column else {
+                    ui.label(
+                        RichText::new("Click a cell to see its column's statistics.")
+                            .color(theme::muted()),
+                    );
+                    return;
+                };
+                let Some(column) = metadata.columns().get(index) else {
+                    ui.label(
+                        RichText::new("This result column has no file metadata.")
+                            .color(theme::muted()),
+                    );
+                    return;
+                };
+                let summary = column_summary(column);
+                widgets::detail(ui, "Name", &summary.name);
+                widgets::detail(ui, "Position", (summary.index + 1).to_string());
+                widgets::detail(ui, "Type", &summary.data_type);
+                widgets::detail(
+                    ui,
+                    "Nulls",
+                    match (summary.nullable, summary.null_count) {
+                        (false, _) => "Not allowed".to_owned(),
+                        (true, Some(count)) => theme::number(count),
+                        (true, None) => "Allowed, count not stored".to_owned(),
+                    },
+                );
+                widgets::detail(
+                    ui,
+                    "Statistics",
+                    format!(
+                        "In {} of {} row groups",
+                        summary.available_statistics, summary.row_groups
+                    ),
+                );
+                ui.add_space(Spacing::Sm.px());
+                if self.profile.loading() && self.profile.column == Some(index) {
+                    ui.horizontal(|ui| {
+                        widgets::spinner(ui, Some(12.0));
+                        ui.label(RichText::new(&self.profile.status).color(theme::muted()));
+                        if ui.button("Cancel").clicked() {
+                            cancel_profile = true;
+                        }
+                    });
+                } else if !parquet_reader::types::is_comparable(&column.data_type) {
+                    ui.label(
+                        RichText::new("Profiling needs a column of plain values.")
+                            .font(theme::small())
+                            .color(theme::muted()),
+                    );
+                } else if widgets::tool_button(ui, Some(Icon::Chart), "Profile this column", false)
+                    .on_hover_text("Scan the column for nulls, distinct values and distribution")
+                    .clicked()
+                {
+                    start_profile = Some(index);
+                }
+                if let Some(error) = &self.profile.error {
+                    widgets::error(ui, error);
+                }
+                if let Some(profile) = &self.profile.result
+                    && let Some(value) =
+                        super::profile::show(ui, profile, super::charts::draw_chart)
+                {
+                    filter_value = Some((profile.name.clone(), value));
+                }
+                if parquet_reader::value::is_nested(&column.data_type) {
+                    ui.add_space(Spacing::Sm.px());
+                    ui.label(
+                        RichText::new("A nested column has no single min and max per row group.")
+                            .font(theme::small())
+                            .color(theme::muted()),
+                    );
+                } else if !column.row_group_statistics.is_empty() {
+                    ui.add_space(Spacing::Sm.px());
+                    ui.label(
+                        RichText::new("Min and max per row group")
+                            .font(theme::small())
+                            .color(theme::muted()),
+                    );
+                    egui::ScrollArea::vertical()
+                        .id_salt("inspector_statistics")
+                        .max_height(132.0)
+                        .show_rows(
+                            ui,
+                            theme::DETAIL_ROW_HEIGHT,
+                            column.row_group_statistics.len(),
+                            |ui, rows| {
+                                for row_group in rows {
+                                    let text = column.row_group_statistics[row_group]
+                                        .as_ref()
+                                        .map_or_else(
+                                            || "not stored".to_owned(),
+                                            |statistics| {
+                                                format!(
+                                                    "{} to {}",
+                                                    statistics.min.as_deref().unwrap_or("?"),
+                                                    statistics.max.as_deref().unwrap_or("?"),
+                                                )
+                                            },
+                                        );
+                                    widgets::detail(ui, &format!("Group {row_group}"), text);
+                                }
+                            },
+                        );
+                }
+            });
+        }
 
         let folder = dataset.source.is_folder();
         // A URL is shown without its query string, which may carry a token.

@@ -3710,6 +3710,78 @@ fn column_menu_keeps_seven_rows_and_the_rest_in_submenus() {
 }
 
 #[test]
+fn a_row_number_click_selects_the_whole_row() {
+    let (_directory, source, path) = source(6);
+    let mut app = make_app(source, path);
+    app.request_page(0);
+    poll_until_page_loaded(&mut app, 0);
+    let ctx = egui::Context::default();
+    ui::theme::apply(&ctx);
+    let mut time = 0.0;
+    let mut render = |app: &mut PaviApp, events: Vec<egui::Event>| {
+        time += 0.1;
+        ctx.run(grid_frame(time, events), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.show_grid(ui));
+        })
+    };
+    // Row numbers are the leftmost texts; "3" is the third row's.
+    let number = |output: &egui::FullOutput, label: &str| {
+        output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.job.text == label => {
+                    Some(text.pos + text.galley.size() / 2.0)
+                }
+                _ => None,
+            })
+            .min_by(|a, b| a.x.total_cmp(&b.x))
+            .unwrap_or_else(|| panic!("Missing row number {label}"))
+    };
+    let click = |position: egui::Pos2, modifiers: egui::Modifiers| {
+        vec![
+            egui::Event::PointerMoved(position),
+            egui::Event::PointerButton {
+                pos: position,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers,
+            },
+            egui::Event::PointerButton {
+                pos: position,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers,
+            },
+        ]
+    };
+    render(&mut app, vec![]);
+    let output = render(&mut app, vec![]);
+    render(&mut app, click(number(&output, "3"), egui::Modifiers::NONE));
+    assert!(app.grid.is_row_selected(2));
+    assert_eq!(
+        app.grid
+            .selection_range
+            .map(crate::state::SelectionRange::size),
+        Some((1, app.grid.columns))
+    );
+    // Shift+click on row 5's number takes rows 3 to 5.
+    let output = render(&mut app, vec![]);
+    let at = number(&output, "5");
+    let _ = ctx.run(
+        egui::RawInput {
+            modifiers: egui::Modifiers::SHIFT,
+            ..grid_frame(10.0, click(at, egui::Modifiers::SHIFT))
+        },
+        |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.show_grid(ui));
+        },
+    );
+    assert!((2..=4).all(|row| app.grid.is_row_selected(row)));
+    assert!(!app.grid.is_row_selected(5));
+}
+
+#[test]
 fn ctrl_3_shows_the_chart_form_beside_its_chart() {
     let (_directory, source, path) = source(4);
     let mut app = make_app(source, path);

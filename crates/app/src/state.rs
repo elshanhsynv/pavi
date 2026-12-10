@@ -70,6 +70,17 @@ impl SelectionRange {
         (first_row..=last_row).contains(&row) && (first_column..=last_column).contains(&column)
     }
 
+    /// Which sides of cell (`row`, `column`) lie on the range's outline:
+    /// left, right, top, bottom. A range is outlined as one block.
+    pub fn edges(self, row: u64, column: usize) -> [bool; 4] {
+        [
+            column == self.anchor.1.min(self.focus.1),
+            column == self.anchor.1.max(self.focus.1),
+            row == self.anchor.0.min(self.focus.0),
+            row == self.anchor.0.max(self.focus.0),
+        ]
+    }
+
     /// Rows and columns the range covers.
     pub fn size(self) -> (u64, usize) {
         (
@@ -419,6 +430,36 @@ impl GridState {
         true
     }
 
+    /// Selects every cell of `row`, as a click on its row number does. With
+    /// `extend` (Shift+click) the rows from the earlier anchor to `row` are
+    /// selected. The current cell stays in its column.
+    pub fn select_row(&mut self, row: u64, extend: bool) -> bool {
+        if !self.contains_row(row) || self.columns == 0 {
+            return false;
+        }
+        let last = self.columns - 1;
+        let anchor_row = if extend {
+            self.selection_range.map_or(row, |range| range.anchor.0)
+        } else {
+            row
+        };
+        let column = self.selection.map_or(0, |(_, column)| column.min(last));
+        self.selection = Some((row, column));
+        self.selection_range = Some(SelectionRange {
+            anchor: (anchor_row, 0),
+            focus: (row, last),
+        });
+        true
+    }
+
+    /// Whether every cell of `row` is selected.
+    pub fn is_row_selected(&self, row: u64) -> bool {
+        self.columns > 0
+            && self.selection_range.is_some_and(|range| {
+                range.contains(row, 0) && range.contains(row, self.columns - 1)
+            })
+    }
+
     pub fn is_selected(&self, row: u64, column: usize) -> bool {
         self.selection_range
             .is_some_and(|range| range.contains(row, column))
@@ -645,6 +686,47 @@ mod tests {
         assert_eq!(state.selection, Some((5, 2)));
         assert!(state.jump_to_row(99));
         assert_eq!(state.selection, Some((9, 2)));
+    }
+
+    #[test]
+    fn selects_whole_rows_and_outlines_a_range_once() {
+        let mut state = GridState::default();
+        state.ready(10, 4);
+        assert!(state.select(2, 1));
+        // A click on row 5's number: all of it; the cursor keeps its column.
+        assert!(state.select_row(5, false));
+        assert_eq!(state.selection, Some((5, 1)));
+        assert!(state.is_row_selected(5));
+        assert!(!state.is_row_selected(4));
+        assert_eq!(
+            state.selection_range.map(SelectionRange::size),
+            Some((1, 4))
+        );
+        // Shift+click on row 3's number: rows 3 to 5.
+        assert!(state.select_row(3, true));
+        assert!((3..=5).all(|row| state.is_row_selected(row)));
+        assert_eq!(
+            state.selection_range.map(SelectionRange::size),
+            Some((3, 4))
+        );
+        // A cell selection is not a whole row.
+        assert!(state.select(3, 0));
+        assert!(!state.is_row_selected(3));
+        assert!(!state.select_row(10, false), "past the last row");
+
+        // Only the outer sides of a range are its outline.
+        let range = SelectionRange {
+            anchor: (4, 2),
+            focus: (2, 0),
+        };
+        assert_eq!(range.edges(2, 0), [true, false, true, false]);
+        assert_eq!(range.edges(3, 1), [false, false, false, false]);
+        assert_eq!(range.edges(4, 2), [false, true, false, true]);
+        let cell = SelectionRange {
+            anchor: (1, 1),
+            focus: (1, 1),
+        };
+        assert_eq!(cell.edges(1, 1), [true; 4]);
     }
 
     #[test]
