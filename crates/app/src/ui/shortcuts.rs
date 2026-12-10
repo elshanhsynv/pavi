@@ -26,6 +26,7 @@ pub(crate) const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl+I", "Show or hide the Inspector"),
             ("Ctrl+= / Ctrl+-", "Zoom in / out"),
             ("Ctrl+0", "Normal size"),
+            ("Ctrl+,", "Preferences"),
             ("F1 or Ctrl+/", "This list"),
         ],
     ),

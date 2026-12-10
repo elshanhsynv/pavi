@@ -793,109 +793,25 @@ impl PaviApp {
 
     /// The app's own settings and help, apart from any file.
     fn main_menu(&mut self, ui: &mut egui::Ui) {
-        let mut theme_choice = None;
-        let mut accent_choice = None;
-        let mut preset_choice = None;
-        let mut zoom = None;
+        let mut preferences = false;
         let mut shortcuts = false;
         let mut open_logs = false;
-        widgets::icon_menu(ui, "main", Icon::Menu, 420.0, |ui| {
-            widgets::menu_caption(ui, "Appearance");
-            ui.horizontal(|ui| {
-                ui.add_space(Spacing::Md.px());
-                ui.label(RichText::new("Theme").color(theme::muted()));
-                ui.add_space(Spacing::Sm.px());
-                if let Some(choice) = widgets::segmented(
-                    ui,
-                    self.session.preferences.theme,
-                    &[
-                        (ThemeChoice::Dark, "Dark", true),
-                        (ThemeChoice::Light, "Light", true),
-                        (ThemeChoice::System, "System", true),
-                    ],
-                ) {
-                    theme_choice = Some(choice);
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.add_space(Spacing::Md.px());
-                ui.label(RichText::new("Style").color(theme::muted()));
-                ui.add_space(Spacing::Sm.px());
-                let presets =
-                    crate::session::Preset::ALL.map(|preset| (preset, preset.label(), true));
-                if let Some(preset) =
-                    widgets::segmented(ui, self.session.preferences.preset, &presets)
-                {
-                    preset_choice = Some(preset);
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.add_space(Spacing::Md.px());
-                ui.label(RichText::new("Accent").color(theme::muted()));
-                ui.add_space(Spacing::Sm.px());
-                ui.spacing_mut().item_spacing.x = Spacing::Xs.px();
-                let current = self.session.preferences.accent;
-                for accent in Accent::ALL {
-                    if widgets::accent_swatch(
-                        ui,
-                        theme::accent_swatch(accent),
-                        accent == current,
-                        accent.label(),
-                    )
-                    .clicked()
-                    {
-                        accent_choice = Some(accent);
-                    }
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.add_space(Spacing::Md.px());
-                ui.label(RichText::new("Zoom").color(theme::muted()));
-                ui.add_space(Spacing::Sm.px());
-                let current = ui.ctx().zoom_factor();
-                if ui
-                    .small_button("−")
-                    .on_hover_text("Zoom out (Ctrl+-)")
-                    .clicked()
-                {
-                    zoom = Some(current - 0.1);
-                }
-                if ui
-                    .small_button(format!("{}%", (current * 100.0).round()))
-                    .on_hover_text("Normal size (Ctrl+0)")
-                    .clicked()
-                {
-                    zoom = Some(1.0);
-                }
-                if ui
-                    .small_button("+")
-                    .on_hover_text("Zoom in (Ctrl+=)")
-                    .clicked()
-                {
-                    zoom = Some(current + 0.1);
-                }
-            });
-            ui.separator();
+        widgets::icon_menu(ui, "main", Icon::Menu, 260.0, |ui| {
+            preferences = widgets::menu_item(ui, "Preferences", "Ctrl+,")
+                .on_hover_text("Theme, style, accent and zoom")
+                .clicked();
             shortcuts = widgets::menu_item(ui, "Keyboard shortcuts", "F1").clicked();
+            ui.separator();
             open_logs = widgets::menu_item(ui, "Open log folder", "")
                 .on_hover_text("The log and any crash reports, to send with a bug report")
                 .clicked();
-            if shortcuts || open_logs {
+            if preferences || shortcuts || open_logs {
                 widgets::close_menu(ui);
             }
         })
-        .on_hover_text("Appearance, keyboard shortcuts and the log folder");
-        if let Some(accent) = accent_choice {
-            self.set_accent(accent);
-        }
-        if let Some(preset) = preset_choice {
-            self.set_preset(preset);
-        }
-        if let Some(choice) = theme_choice {
-            self.set_theme_choice(choice);
-        }
-        if let Some(zoom) = zoom {
-            self.set_zoom(ui.ctx(), zoom);
+        .on_hover_text("Preferences, keyboard shortcuts and the log folder");
+        if preferences {
+            self.show_preferences = true;
         }
         if shortcuts {
             self.show_shortcuts = true;

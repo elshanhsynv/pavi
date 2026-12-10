@@ -7,6 +7,7 @@ pub mod formula;
 pub mod grid;
 pub mod import;
 pub mod inspector;
+pub mod preferences;
 pub mod profile;
 pub mod shortcuts;
 pub mod spacing;
