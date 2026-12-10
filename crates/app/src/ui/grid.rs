@@ -260,13 +260,23 @@ impl PaviApp {
                                         self.pages.note_visible(page);
                                         self.request_page(page);
                                     }
-                                    let (gutter_rect, _) =
-                                        table_row.col(|ui| row_number(ui, row_index, current_row));
+                                    let row_selected = self.grid.is_row_selected(row_index);
+                                    let mut number_click = None;
+                                    let (gutter_rect, _) = table_row.col(|ui| {
+                                        number_click = row_click(
+                                            row_number(ui, row_index, current_row, row_selected),
+                                            ui,
+                                        );
+                                    });
+                                    if let Some(extend) = number_click {
+                                        self.grid.select_row(row_index, extend);
+                                    }
                                     let mut cells = Vec::new();
                                     let mut widths = Vec::with_capacity(columns);
                                     for (column, header) in headers.iter().enumerate() {
                                         let look = CellLook {
                                             selected: self.grid.is_selected(row_index, column),
+                                            edges: self.selection_edges(row_index, column),
                                             current_row,
                                             numeric: header.numeric,
                                         };
@@ -287,6 +297,7 @@ impl PaviApp {
                                         row: row_index,
                                         stripe: index % 2 == 0,
                                         current: current_row,
+                                        selected: row_selected,
                                         gutter: gutter_rect,
                                         cells,
                                         widths,
@@ -565,8 +576,17 @@ impl PaviApp {
                                         },
                                     ));
                                     let current_row = selected_row == Some(result_row);
-                                    let (gutter_rect, _) =
-                                        table_row.col(|ui| row_number(ui, result_row, current_row));
+                                    let row_selected = self.grid.is_row_selected(result_row);
+                                    let mut number_click = None;
+                                    let (gutter_rect, _) = table_row.col(|ui| {
+                                        number_click = row_click(
+                                            row_number(ui, result_row, current_row, row_selected),
+                                            ui,
+                                        );
+                                    });
+                                    if let Some(extend) = number_click {
+                                        self.grid.select_row(result_row, extend);
+                                    }
                                     let mut cells = Vec::new();
                                     let mut widths = Vec::with_capacity(columns);
                                     for (column, (_, batch_column)) in
@@ -574,6 +594,7 @@ impl PaviApp {
                                     {
                                         let look = CellLook {
                                             selected: self.grid.is_selected(result_row, column),
+                                            edges: self.selection_edges(result_row, column),
                                             current_row,
                                             numeric: headers[column].numeric,
                                         };
@@ -594,6 +615,7 @@ impl PaviApp {
                                         row: result_row,
                                         stripe: index % 2 == 0,
                                         current: current_row,
+                                        selected: row_selected,
                                         gutter: gutter_rect,
                                         cells,
                                         widths,
@@ -1268,6 +1290,13 @@ impl PaviApp {
         self.cell_menu(&response);
     }
 
+    /// Which sides of a cell lie on the selection's outline.
+    fn selection_edges(&self, row: u64, column: usize) -> [bool; 4] {
+        self.grid
+            .selection_range
+            .map_or([false; 4], |range| range.edges(row, column))
+    }
+
     /// Draws the row numbers and pinned columns again at the left edge of the
     /// grid, over the columns that scrolled under them. Nothing is drawn while the
     /// grid is not scrolled sideways: the real cells are already in place.
@@ -1322,9 +1351,13 @@ impl PaviApp {
                     theme::background()
                 },
             );
+            let mut number_click = None;
             pinned_scope(ui, gutter, body_clip, ("pinned_gutter", row.row), |ui| {
-                row_number(ui, row.row, row.current);
+                number_click = row_click(row_number(ui, row.row, row.current, row.selected), ui);
             });
+            if let Some(extend) = number_click {
+                self.grid.select_row(row.row, extend);
+            }
             for (column, cell) in cells.iter().enumerate() {
                 let rect = cell.rect.translate(shift);
                 pinned_scope(
@@ -1543,6 +1576,8 @@ struct PinnedRow {
     /// egui striped this row.
     stripe: bool,
     current: bool,
+    /// Every cell of the row is selected.
+    selected: bool,
     gutter: egui::Rect,
     cells: Vec<PinnedCell>,
     /// Width of every data column in this row, as egui laid it out.
@@ -1676,12 +1711,22 @@ fn header_fill(ui: &egui::Ui, rect: egui::Rect, hovered: bool) {
     painter.hline(rect.x_range(), rect.bottom(), line);
 }
 
-/// The row-number gutter cell.
-fn row_number(ui: &mut egui::Ui, row: u64, current: bool) {
+/// A click on a row number: `Some(extend)`, where Shift extends the
+/// selection over the rows in between.
+fn row_click(response: egui::Response, ui: &egui::Ui) -> Option<bool> {
+    response
+        .clicked()
+        .then(|| ui.input(|input| input.modifiers.shift))
+}
+
+/// The row-number gutter cell. A click on it selects the whole row.
+fn row_number(ui: &mut egui::Ui, row: u64, current: bool, selected: bool) -> egui::Response {
     // Allocated, not only painted, so the table reports where the cell is.
-    let (rect, _) = ui.allocate_exact_size(ui.max_rect().size(), egui::Sense::hover());
+    let (rect, response) = ui.allocate_exact_size(ui.max_rect().size(), egui::Sense::click());
     let painter = ui.painter_at(rect);
-    if current {
+    if selected {
+        painter.rect_filled(rect, 0.0, theme::selected());
+    } else if current {
         painter.rect_filled(rect, 0.0, theme::header());
     }
     painter.vline(
@@ -1694,12 +1739,13 @@ fn row_number(ui: &mut egui::Ui, row: u64, current: bool) {
         egui::Align2::RIGHT_CENTER,
         (row + 1).to_string(),
         theme::small(),
-        if current {
+        if current || selected {
             theme::text()
         } else {
             theme::muted()
         },
     );
+    response.on_hover_text("Select the row (Shift+click: the rows up to here)")
 }
 
 /// How one data cell is drawn.
@@ -1707,6 +1753,8 @@ fn row_number(ui: &mut egui::Ui, row: u64, current: bool) {
 struct CellLook {
     /// The cell is part of the selection.
     selected: bool,
+    /// Its sides on the selection's outline: left, right, top, bottom.
+    edges: [bool; 4],
     /// The cell is in the row of the selected cell.
     current_row: bool,
     /// Right-align, so digits line up.
@@ -1735,12 +1783,22 @@ fn cell_value(ui: &mut egui::Ui, text: &str, look: CellLook) -> egui::Response {
         egui::Stroke::new(1.0_f32, theme::grid_line()),
     );
     if look.selected {
-        painter.rect_stroke(
-            rect,
-            0.0,
-            egui::Stroke::new(1.0_f32, theme::accent()),
-            egui::StrokeKind::Inside,
-        );
+        // Only the selection's outline: a row or range reads as one block.
+        let edge = rect.shrink(0.5);
+        let stroke = egui::Stroke::new(1.0_f32, theme::accent());
+        let [left, right, top, bottom] = look.edges;
+        if left {
+            painter.vline(edge.left(), edge.y_range(), stroke);
+        }
+        if right {
+            painter.vline(edge.right(), edge.y_range(), stroke);
+        }
+        if top {
+            painter.hline(edge.x_range(), edge.top(), stroke);
+        }
+        if bottom {
+            painter.hline(edge.x_range(), edge.bottom(), stroke);
+        }
     }
     let pad = Spacing::Md.px();
     let color = match text {

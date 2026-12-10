@@ -1,12 +1,11 @@
 use super::{spacing::Spacing, theme, widgets};
 use eframe::egui::{self, Align, Layout, RichText};
 
-/// Facts about the open file shown on the right of the status bar.
-pub struct DatasetSummary<'a> {
+/// What the grid shows, on the right of the status bar: its rows (the
+/// result's, while filtered or sorted) and columns.
+pub struct DatasetSummary {
     pub rows: u64,
     pub columns: usize,
-    pub row_groups: usize,
-    pub compression: &'a str,
 }
 
 /// The selected cell, and how many rows and columns the selection covers.
@@ -23,8 +22,8 @@ pub struct SelectionSummary {
 
 /// Characters of the selected column's name shown in the status bar.
 const COLUMN_NAME_CHARS: usize = 32;
-/// Width kept on the right for the selection, the file facts and Go to row.
-const FACTS_WIDTH: f32 = 560.0;
+/// Width kept on the right for the selection, the counts and Go to row.
+const FACTS_WIDTH: f32 = 440.0;
 /// The message never gets narrower than this.
 const MESSAGE_MIN_WIDTH: f32 = 60.0;
 /// The Go to row box.
@@ -42,8 +41,11 @@ pub struct StatusBar<'a> {
     /// How far the running scan has got, from 0 to 1.
     pub progress: Option<f32>,
     pub has_error: bool,
+    /// The Grid or SQL view is shown, with rows: the bar shows the
+    /// selection and Go to row. The Chart view has neither.
+    pub rows_shown: bool,
     pub selection: Option<SelectionSummary>,
-    pub dataset: Option<DatasetSummary<'a>>,
+    pub dataset: Option<DatasetSummary>,
     pub path: Option<&'a std::path::Path>,
     pub jump_input: &'a mut String,
 }
@@ -134,35 +136,40 @@ pub fn show(ctx: &egui::Context, status: StatusBar<'_>) -> bool {
                     return;
                 };
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let response = ui.add(
-                        egui::TextEdit::singleline(status.jump_input)
-                            .id(jump_box_id())
-                            .desired_width(JUMP_BOX_WIDTH)
-                            .font(theme::small())
-                            .vertical_align(Align::Center)
-                            .margin(Spacing::Sm.symmetric(Spacing::None))
-                            .hint_text("Go to row"),
-                    );
-                    if response.lost_focus()
-                        && ui.input(|input| input.key_pressed(egui::Key::Enter))
-                    {
-                        jump = true;
+                    if status.rows_shown {
+                        let response = ui.add(
+                            egui::TextEdit::singleline(status.jump_input)
+                                .id(jump_box_id())
+                                .desired_width(JUMP_BOX_WIDTH)
+                                .font(theme::small())
+                                .vertical_align(Align::Center)
+                                // As tall as the bar's other controls, with the
+                                // padding every other text box has.
+                                .min_size(egui::vec2(JUMP_BOX_WIDTH, STATUS_CONTROL_HEIGHT))
+                                .margin(Spacing::Md.symmetric(Spacing::None))
+                                .hint_text("Go to row"),
+                        );
+                        if response.lost_focus()
+                            && ui.input(|input| input.key_pressed(egui::Key::Enter))
+                        {
+                            jump = true;
+                        }
+                        response.on_hover_text("Type a row number and press Enter (Ctrl+G)");
+                        widgets::divider(ui);
                     }
-                    response.on_hover_text("Type a row number and press Enter (Ctrl+G)");
-                    for fact in [
-                        dataset.compression.to_owned(),
-                        format!(
-                            "{} row group{}",
-                            theme::number(dataset.row_groups as u64),
-                            if dataset.row_groups == 1 { "" } else { "s" }
-                        ),
+                    for (index, fact) in [
                         format!("{} columns", dataset.columns),
                         format!("{} rows", theme::number(dataset.rows)),
-                    ] {
-                        widgets::divider(ui);
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        if index > 0 {
+                            widgets::divider(ui);
+                        }
                         ui.label(small(fact).color(theme::muted()));
                     }
-                    if let Some(selection) = status.selection {
+                    if let Some(selection) = status.selection.filter(|_| status.rows_shown) {
                         widgets::divider(ui);
                         ui.label(small(describe_selection(&selection)).color(theme::text()))
                             .on_hover_text(&selection.column);

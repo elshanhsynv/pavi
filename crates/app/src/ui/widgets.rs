@@ -30,6 +30,10 @@ pub enum Icon {
     Table,
     /// Three lines: the main menu.
     Menu,
+    /// A hooked arrow pointing left: undo.
+    Undo,
+    /// A hooked arrow pointing right: redo.
+    Redo,
 }
 
 const ICON_STROKE: f32 = 1.5;
@@ -131,7 +135,6 @@ pub fn icon(ui: &egui::Ui, center: Pos2, glyph: Icon, color: Color32) {
             painter.circle_stroke(p(-1.5, -1.5), 4.5 * ICON_SCALE, stroke);
             line(&[(1.8, 1.8), (6.0, 6.0)]);
         }
-        // GNOME's view-sort: three lines, each shorter than the last.
         Icon::Folder => line(&[
             (-6.5, -5.0),
             (-6.5, 5.5),
@@ -259,6 +262,22 @@ pub fn icon(ui: &egui::Ui, center: Pos2, glyph: Icon, color: Color32) {
             for y in [-4.5, 0.0, 4.5] {
                 line(&[(-6.0, y), (6.0, y)]);
             }
+        }
+        Icon::Undo | Icon::Redo => {
+            // Drawn for undo; redo is its mirror image.
+            let side = if matches!(glyph, Icon::Redo) {
+                -1.0
+            } else {
+                1.0
+            };
+            let mut hook = vec![(-6.0 * side, -2.5), (1.5 * side, -2.5)];
+            hook.extend((1..=12).map(|step| {
+                let angle = (-90.0 + step as f32 * 15.0).to_radians();
+                ((1.5 + angle.cos() * 4.0) * side, 1.5 + angle.sin() * 4.0)
+            }));
+            hook.push((-3.0 * side, 5.5));
+            line(&hook);
+            line(&[(-3.0 * side, -5.5), (-6.0 * side, -2.5), (-3.0 * side, 0.5)]);
         }
     }
 }
