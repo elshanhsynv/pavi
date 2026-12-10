@@ -83,11 +83,8 @@ impl PaviApp {
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
-        egui::Window::new("Import options")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .default_width(420.0)
+        widgets::dialog(ctx, "Import options", &mut open)
+            .default_width(theme::DIALOG_WIDTH)
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing = Spacing::Md.vec(Spacing::Sm);
                 let format = dialog.effective_format();

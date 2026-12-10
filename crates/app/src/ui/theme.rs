@@ -780,6 +780,9 @@ pub const RESIZE_BORDER: f32 = 5.0;
 /// Corner radius of buttons, inputs, menu rows and selected cells.
 pub const RADIUS: u8 = 6;
 /// Corner radius of windows, popups and menus.
+/// Width of a dialog that holds a form: Filter, Summarize, Add a column,
+/// Import options and Preferences.
+pub const DIALOG_WIDTH: f32 = 460.0;
 pub const WINDOW_RADIUS: u8 = 12;
 /// The title row of a collapsible Inspector section.
 pub const SECTION_ROW_HEIGHT: f32 = 28.0;

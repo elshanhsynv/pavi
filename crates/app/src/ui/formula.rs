@@ -12,8 +12,6 @@ use super::{
 use crate::formula::{FUNCTIONS, MAX_FORMULA_CHARS, MAX_NAME_CHARS};
 use crate::summarize::filter_sql;
 
-/// Width of the Add column dialog.
-const DIALOG_WIDTH: f32 = 480.0;
 /// Rows the formula box shows.
 const FORMULA_ROWS: usize = 3;
 /// Width of the Columns and Functions menus.
@@ -200,13 +198,10 @@ impl PaviApp {
         let mut run = false;
         let mut insert = None;
         let state = &mut self.formula;
-        egui::Window::new("Add a column")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .default_width(DIALOG_WIDTH)
+        widgets::dialog(ctx, "Add a column", &mut open)
+            .default_width(theme::DIALOG_WIDTH)
             .show(ctx, |ui| {
-                ui.set_width(DIALOG_WIDTH);
+                ui.set_width(theme::DIALOG_WIDTH);
                 ui.spacing_mut().item_spacing = Spacing::Md.vec(Spacing::Sm);
                 ui.horizontal(|ui| {
                     caption(ui, &filter_note);

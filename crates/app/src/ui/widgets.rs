@@ -525,6 +525,30 @@ pub fn chip(
     (clicked, closed)
 }
 
+/// A dialog as every PAVI dialog opens: titled, with a close button, centred
+/// on the window when it first shows (it can then be moved), its size set by
+/// its content. Esc closes it once no text box has focus (the first Esc
+/// leaves the text box). Chain `.resizable(true)` and a size for a dialog
+/// that shows a table.
+pub fn dialog<'open>(
+    ctx: &egui::Context,
+    title: impl Into<egui::WidgetText>,
+    open: &'open mut bool,
+) -> egui::Window<'open> {
+    if *open
+        && ctx.memory(|memory| memory.focused().is_none())
+        && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+    {
+        *open = false;
+    }
+    egui::Window::new(title)
+        .open(open)
+        .collapsible(false)
+        .resizable(false)
+        .pivot(egui::Align2::CENTER_CENTER)
+        .default_pos(ctx.screen_rect().center())
+}
+
 pub fn close_menu(ui: &egui::Ui) {
     ui.memory_mut(|memory| memory.close_popup());
 }

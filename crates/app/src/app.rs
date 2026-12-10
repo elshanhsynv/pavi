@@ -423,7 +423,6 @@ impl PaviApp {
         let initial_path_given = initial_path.clone();
         let reopened_path = initial_path.or_else(|| session.last_opened_file.clone());
         let show_inspector = session.preferences.inspector_visible;
-        let chart_visible = session.preferences.chart_visible;
         let mut app = Self {
             runtime: runtime.ok(),
             tab_id: 0,
@@ -463,10 +462,7 @@ impl PaviApp {
             confirm_clear_history: false,
             confirm_delete_saved: None,
             saved_query_name: String::new(),
-            chart: ChartState {
-                visible: chart_visible,
-                ..ChartState::default()
-            },
+            chart: ChartState::default(),
             profile: ProfileState::default(),
             column_filter: None,
             summarize: crate::summarize::SummarizeState::default(),
@@ -598,7 +594,6 @@ impl PaviApp {
         self.session.set_tab_views(views);
         self.session.sql_input = self.sql_input.clone();
         self.session.preferences.inspector_visible = self.show_inspector;
-        self.session.preferences.chart_visible = self.chart.visible;
         if let Err(error) = self.session_store.save(&self.session) {
             log::warn!("save session: {error}");
             self.status = format!("save session: {error}");
@@ -755,6 +750,11 @@ impl PaviApp {
             && find_key(egui::Modifiers::COMMAND, egui::Key::Num2)
         {
             self.workspace = Workspace::Sql;
+        }
+        if self.toolbar_availability().enabled(ToolbarCommand::Charts)
+            && find_key(egui::Modifiers::COMMAND, egui::Key::Num3)
+        {
+            self.workspace = Workspace::Chart;
         }
         if find_key(egui::Modifiers::COMMAND, egui::Key::I) {
             self.show_inspector = !self.show_inspector;
@@ -3323,7 +3323,6 @@ impl eframe::App for PaviApp {
         self.show_top_bar(ctx);
         ui::toolbar::window_resize_handles(ctx);
         ui::toolbar::window_edge(ctx);
-        self.show_chart_window(ctx);
         self.show_column_filter_window(ctx);
         self.show_summarize_window(ctx);
         self.show_formula_window(ctx);
@@ -3390,6 +3389,7 @@ impl eframe::App for PaviApp {
                 ui.push_id(("tab", self.tab_id), |ui| match self.workspace {
                     Workspace::Grid => self.show_grid(ui),
                     Workspace::Sql => self.show_sql_workspace(ui),
+                    Workspace::Chart => self.show_chart_view(ui),
                 });
             });
 

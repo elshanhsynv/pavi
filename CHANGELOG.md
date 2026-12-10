@@ -12,6 +12,8 @@ matches the tag as the GitHub Release notes, so write entries for users.
 - Four styles in Preferences: GNOME, Sepia (warm paper), Ocean (cool blue-greys) and High contrast, each in dark and light, with any accent.
 
 ### Changed
+- Charts are a view beside Grid and SQL (Ctrl+3, or Analyze → Chart…) instead of a window over the table: the form is at the left and the chart fills the rest of the window.
+- Every dialog opens in the middle of the window and closes with Esc, and the dialogs with a form share one width.
 - The chips above the table now show everything it applies, not only the filter: the sort, hidden, moved and pinned columns, number formats and columns added with a formula. Each has a × that takes it away (Ctrl+Z puts it back), and clicking one opens the place that changes it. Clear all shows the file as it is.
 - A tidier header bar with fewer buttons. Sort, Columns and Steps are pages of one **View** menu. Summarize, Chart, Add a column, Profile all columns and Compare are in an **Analyze** menu. A new main menu (☰) at the right holds Preferences, keyboard shortcuts and the log folder, so the file menu holds only files. The separate Reload button is gone: reload from the file menu, with Ctrl+R, or from the banner shown when the file changes.
 - Light charts draw orange, green and lavender a little deeper, so they stay clear on every style's background.

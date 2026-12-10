@@ -8,6 +8,8 @@ pub enum Workspace {
     #[default]
     Grid,
     Sql,
+    /// The chart form beside the chart it draws.
+    Chart,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

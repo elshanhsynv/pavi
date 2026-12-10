@@ -9,226 +9,247 @@ use super::{
 const FIELD_LABEL_WIDTH: f32 = 76.0;
 /// Width of a column-name box in the chart form.
 const COLUMN_BOX_WIDTH: f32 = 220.0;
-/// Height kept free for the plot before a chart is drawn.
-const EMPTY_PLOT_HEIGHT: f32 = 200.0;
+/// Width of the chart form, at the left of the Chart view.
+const FORM_WIDTH: f32 = 500.0;
 /// Columns listed in a column picker; type the name to reach the rest.
 const PICKER_COLUMNS: usize = 128;
 
 impl PaviApp {
-    pub(in crate::app) fn show_chart_window(&mut self, ctx: &egui::Context) {
-        if !self.chart.visible {
-            return;
-        }
+    /// The Chart view: the form at the left, the chart filling the rest.
+    pub(in crate::app) fn show_chart_view(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let ctx = &ctx;
         let names = self
             .dataset
             .as_ref()
             .map(|dataset| dataset.column_names.clone())
             .unwrap_or_default();
         self.poll_chart_image(ctx);
-        let chart_was_visible = self.chart.visible;
-        let mut open = chart_was_visible;
         let mut run = false;
         let mut cancel = false;
         let mut save_png = false;
         let mut save_svg = false;
-        egui::Window::new("Charts")
-            .open(&mut open)
-            .collapsible(false)
-            .default_size([640.0, 540.0])
-            .min_size([420.0, 320.0])
-            .resizable(true)
-            .show(ctx, |ui| {
-                ui.spacing_mut().item_spacing = Spacing::Md.vec(Spacing::Sm);
-                let histogram = self.chart.config.kind == ChartKind::Histogram;
-                widgets::card(ui, |ui| {
-                    field(ui, "Source", |ui| {
-                        if let Some(source) = widgets::segmented(
-                            ui,
-                            self.chart.source,
-                            &[
-                                (ChartSource::Summary, ChartSource::Summary.label(), true),
-                                (ChartSource::Sql, ChartSource::Sql.label(), true),
-                                (
-                                    ChartSource::CurrentResult,
-                                    ChartSource::CurrentResult.label(),
-                                    true,
-                                ),
-                            ],
-                        ) {
-                            self.chart.source = source;
-                        }
-                        if self.chart.source == ChartSource::CurrentResult {
-                            caption(ui, "Charts only the rows loaded in the grid.");
-                        }
-                    });
-                    if self.chart.source == ChartSource::Sql {
-                        ui.add(
-                            egui::TextEdit::multiline(&mut self.chart.sql_input)
-                                .code_editor()
-                                .desired_rows(3)
-                                .desired_width(f32::INFINITY)
-                                .margin(Spacing::Md.margin())
-                                .hint_text("SELECT x, y FROM dataset WHERE …"),
-                        );
-                    }
-                    let summary = self.chart.source == ChartSource::Summary;
-                    if summary {
-                        self.summary_form(ui, &names);
-                    } else {
-                        field(ui, "Type", |ui| {
-                            let kinds = ChartKind::ALL.map(|kind| (kind, kind.label(), true));
-                            if let Some(kind) =
-                                widgets::segmented(ui, self.chart.config.kind, &kinds)
-                            {
-                                self.chart.config.kind = kind;
-                            }
-                        });
-                        column_field(
-                            ui,
-                            if histogram { "Values" } else { "X column" },
-                            "chart_x",
-                            &mut self.chart.config.x_column,
-                            &names,
-                        );
-                        if !histogram {
-                            // One Y column per series, each with its colour.
-                            let count = self.chart.config.y_columns.len();
-                            let mut remove = None;
-                            for index in 0..count {
-                                let label = if count == 1 {
-                                    "Y column".to_owned()
-                                } else {
-                                    format!("Series {}", index + 1)
-                                };
-                                let salt = format!("chart_y_{index}");
-                                let removed = series_field(
+        // The form on a panel at the left, a line, then the chart.
+        let full = ui.available_rect_before_wrap();
+        let form_rect = egui::Rect::from_min_size(
+            full.min,
+            egui::vec2(FORM_WIDTH.min(full.width() / 2.0), full.height()),
+        );
+        let plot_rect =
+            egui::Rect::from_min_max(egui::pos2(form_rect.right(), full.top()), full.max);
+        ui.painter().rect_filled(form_rect, 0.0, theme::panel());
+        ui.painter().vline(
+            form_rect.right(),
+            full.y_range(),
+            egui::Stroke::new(1.0_f32, theme::border()),
+        );
+        let inset = Spacing::Lg.px();
+        ui.scope_builder(
+            egui::UiBuilder::new().max_rect(form_rect.shrink(inset)),
+            |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("chart_form")
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.spacing_mut().item_spacing = Spacing::Md.vec(Spacing::Sm);
+                        let histogram = self.chart.config.kind == ChartKind::Histogram;
+                        widgets::card(ui, |ui| {
+                            field(ui, "Source", |ui| {
+                                if let Some(source) = widgets::segmented(
                                     ui,
-                                    &label,
-                                    &salt,
-                                    &mut self.chart.config.y_columns[index],
-                                    &names,
-                                    index,
-                                    count > 1,
+                                    self.chart.source,
+                                    &[
+                                        (ChartSource::Summary, ChartSource::Summary.label(), true),
+                                        (ChartSource::Sql, ChartSource::Sql.label(), true),
+                                        (
+                                            ChartSource::CurrentResult,
+                                            ChartSource::CurrentResult.label(),
+                                            true,
+                                        ),
+                                    ],
+                                ) {
+                                    self.chart.source = source;
+                                }
+                                if self.chart.source == ChartSource::CurrentResult {
+                                    caption(ui, "Charts only the rows loaded in the grid.");
+                                }
+                            });
+                            if self.chart.source == ChartSource::Sql {
+                                ui.add(
+                                    egui::TextEdit::multiline(&mut self.chart.sql_input)
+                                        .code_editor()
+                                        .desired_rows(3)
+                                        .desired_width(f32::INFINITY)
+                                        .margin(Spacing::Md.margin())
+                                        .hint_text("SELECT x, y FROM dataset WHERE …"),
                                 );
-                                if removed {
-                                    remove = Some(index);
+                            }
+                            let summary = self.chart.source == ChartSource::Summary;
+                            if summary {
+                                self.summary_form(ui, &names);
+                            } else {
+                                field(ui, "Type", |ui| {
+                                    let kinds =
+                                        ChartKind::ALL.map(|kind| (kind, kind.label(), true));
+                                    if let Some(kind) =
+                                        widgets::segmented(ui, self.chart.config.kind, &kinds)
+                                    {
+                                        self.chart.config.kind = kind;
+                                    }
+                                });
+                                column_field(
+                                    ui,
+                                    if histogram { "Values" } else { "X column" },
+                                    "chart_x",
+                                    &mut self.chart.config.x_column,
+                                    &names,
+                                );
+                                if !histogram {
+                                    // One Y column per series, each with its colour.
+                                    let count = self.chart.config.y_columns.len();
+                                    let mut remove = None;
+                                    for index in 0..count {
+                                        let label = if count == 1 {
+                                            "Y column".to_owned()
+                                        } else {
+                                            format!("Series {}", index + 1)
+                                        };
+                                        let salt = format!("chart_y_{index}");
+                                        let removed = series_field(
+                                            ui,
+                                            &label,
+                                            &salt,
+                                            &mut self.chart.config.y_columns[index],
+                                            &names,
+                                            index,
+                                            count > 1,
+                                        );
+                                        if removed {
+                                            remove = Some(index);
+                                        }
+                                    }
+                                    if let Some(index) = remove {
+                                        self.chart.config.y_columns.remove(index);
+                                    }
+                                    if self.chart.config.y_columns.len() < MAX_SERIES {
+                                        field(ui, "", |ui| {
+                                            if widgets::tool_button(
+                                                ui,
+                                                Some(Icon::Plus),
+                                                "Add series",
+                                                false,
+                                            )
+                                            .on_hover_text(format!(
+                                                "Draw another Y column (up to {MAX_SERIES})"
+                                            ))
+                                            .clicked()
+                                            {
+                                                self.chart.config.y_columns.push(String::new());
+                                            }
+                                        });
+                                    }
                                 }
                             }
-                            if let Some(index) = remove {
-                                self.chart.config.y_columns.remove(index);
-                            }
-                            if self.chart.config.y_columns.len() < MAX_SERIES {
-                                field(ui, "", |ui| {
-                                    if widgets::tool_button(
-                                        ui,
-                                        Some(Icon::Plus),
-                                        "Add series",
-                                        false,
+                            field(ui, "Title", |ui| {
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.chart.config.title)
+                                        .desired_width(COLUMN_BOX_WIDTH)
+                                        .hint_text("Optional"),
+                                );
+                            });
+                            if !summary || self.chart.config.kind == ChartKind::Line {
+                                field(ui, "Limits", |ui| {
+                                    ui.add(
+                                        egui::DragValue::new(&mut self.chart.config.point_limit)
+                                            .range(2..=MAX_INPUT_ROWS)
+                                            .speed(10)
+                                            .suffix(" points"),
                                     )
-                                    .on_hover_text(format!(
-                                        "Draw another Y column (up to {MAX_SERIES})"
-                                    ))
-                                    .clicked()
-                                    {
-                                        self.chart.config.y_columns.push(String::new());
+                                    .on_hover_text(
+                                        "Most points the chart draws; more are thinned out",
+                                    );
+                                    if histogram && !summary {
+                                        ui.add(
+                                            egui::DragValue::new(&mut self.chart.config.bins)
+                                                .range(1..=100)
+                                                .suffix(" bins"),
+                                        );
                                     }
                                 });
                             }
-                        }
-                    }
-                    field(ui, "Title", |ui| {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.chart.config.title)
-                                .desired_width(COLUMN_BOX_WIDTH)
-                                .hint_text("Optional"),
-                        );
-                    });
-                    if !summary || self.chart.config.kind == ChartKind::Line {
-                        field(ui, "Limits", |ui| {
-                            ui.add(
-                                egui::DragValue::new(&mut self.chart.config.point_limit)
-                                    .range(2..=MAX_INPUT_ROWS)
-                                    .speed(10)
-                                    .suffix(" points"),
-                            )
-                            .on_hover_text("Most points the chart draws; more are thinned out");
-                            if histogram && !summary {
-                                ui.add(
-                                    egui::DragValue::new(&mut self.chart.config.bins)
-                                        .range(1..=100)
-                                        .suffix(" bins"),
-                                );
-                            }
                         });
-                    }
-                });
-                ui.add_space(Spacing::Xs.px());
-                ui.horizontal(|ui| {
-                    if widgets::primary_button(ui, Some(Icon::Play), "Draw chart").clicked() {
-                        run = true;
-                    }
-                    if self.chart.loading() {
-                        if widgets::tool_button(ui, Some(Icon::Close), "Cancel", false).clicked() {
-                            cancel = true;
-                        }
-                        widgets::spinner(ui, Some(12.0));
-                    }
-                    ui.add_enabled_ui(self.chart.model.is_some(), |ui| {
-                        widgets::menu(
-                            ui,
-                            "chart_save",
-                            Some(Icon::Export),
-                            "Save image",
-                            false,
-                            200.0,
-                            |ui| {
-                                if widgets::menu_item(ui, "PNG…", "as on screen").clicked() {
-                                    save_png = true;
-                                    widgets::close_menu(ui);
+                        ui.add_space(Spacing::Xs.px());
+                        ui.horizontal(|ui| {
+                            if widgets::primary_button(ui, Some(Icon::Play), "Draw chart").clicked()
+                            {
+                                run = true;
+                            }
+                            if self.chart.loading() {
+                                if widgets::tool_button(ui, Some(Icon::Close), "Cancel", false)
+                                    .clicked()
+                                {
+                                    cancel = true;
                                 }
-                                if widgets::menu_item(ui, "SVG…", "960 × 540").clicked() {
-                                    save_svg = true;
-                                    widgets::close_menu(ui);
-                                }
-                            },
-                        )
-                        .on_hover_text("Save the chart as an image");
-                    });
-                    ui.add(
-                        egui::Label::new(
+                                widgets::spinner(ui, Some(12.0));
+                            }
+                            ui.add_enabled_ui(self.chart.model.is_some(), |ui| {
+                                widgets::menu(
+                                    ui,
+                                    "chart_save",
+                                    Some(Icon::Export),
+                                    "Save image",
+                                    false,
+                                    200.0,
+                                    |ui| {
+                                        if widgets::menu_item(ui, "PNG…", "as on screen").clicked()
+                                        {
+                                            save_png = true;
+                                            widgets::close_menu(ui);
+                                        }
+                                        if widgets::menu_item(ui, "SVG…", "960 × 540").clicked()
+                                        {
+                                            save_svg = true;
+                                            widgets::close_menu(ui);
+                                        }
+                                    },
+                                )
+                                .on_hover_text("Save the chart as an image");
+                            });
+                        });
+                        // Its own line, so a long status wraps instead of being cut.
+                        ui.label(
                             RichText::new(&self.chart.status)
                                 .font(theme::small())
                                 .color(theme::muted()),
-                        )
-                        .truncate(),
-                    )
-                    .on_hover_text(&self.chart.status);
-                });
-                if let Some(error) = &self.chart.error {
-                    widgets::error(ui, error);
-                }
+                        );
+                        if let Some(error) = &self.chart.error {
+                            widgets::error(ui, error);
+                        }
+                    });
+            },
+        );
+        ui.scope_builder(
+            egui::UiBuilder::new().max_rect(plot_rect.shrink(inset)),
+            |ui| {
                 if let Some(model) = &self.chart.model {
                     chart_notice(ui, model);
                     let config = self.chart.drawn.as_ref().unwrap_or(&self.chart.config);
                     self.chart.drawn_at = Some(draw_chart(ui, model, config));
                 } else {
-                    ui.set_min_height(EMPTY_PLOT_HEIGHT);
+                    ui.set_min_height(ui.available_height());
                     widgets::placeholder(ui, |ui| {
                         if self.chart.loading() {
                             widgets::spinner(ui, None);
                         } else {
                             ui.label(
-                                RichText::new("Pick a source and columns, then draw the chart.")
-                                    .color(theme::muted()),
+                                RichText::new("The chart is drawn here.").color(theme::muted()),
                             );
                         }
                     });
                 }
-            });
-        self.chart.visible = open;
-        if self.chart.visible != chart_was_visible {
-            self.persist_session();
-        }
+            },
+        );
+        ui.allocate_rect(full, egui::Sense::hover());
         if cancel {
             self.cancel_chart();
         }

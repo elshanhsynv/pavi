@@ -13,8 +13,6 @@ use crate::column_filter::{
     count_values_plan, split, without_part,
 };
 
-/// Width of the column filter dialog.
-const DIALOG_WIDTH: f32 = 380.0;
 /// Height of the list of values.
 const VALUE_LIST_HEIGHT: f32 = 220.0;
 /// Width of a bound or text box.
@@ -183,14 +181,11 @@ impl PaviApp {
         let mut apply = false;
         let mut clear = false;
         let title = format!("Filter {}", dialog.column);
-        egui::Window::new(title)
+        widgets::dialog(ctx, title, &mut open)
             .id(egui::Id::new("column_filter"))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .default_width(DIALOG_WIDTH)
+            .default_width(theme::DIALOG_WIDTH)
             .show(ctx, |ui| {
-                ui.set_width(DIALOG_WIDTH);
+                ui.set_width(theme::DIALOG_WIDTH);
                 ui.spacing_mut().item_spacing = Spacing::Md.vec(Spacing::Sm);
                 if let Some(replaces) = &dialog.replaces {
                     caption(ui, &format!("Replaces: {replaces}"));
