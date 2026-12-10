@@ -1111,6 +1111,8 @@ impl PaviApp {
             ui.set_width(HEADER_MENU_WIDTH);
             let mut chosen = None;
             if let Some(source) = header.source {
+                // The common actions are rows of their own; the rest sit in
+                // three submenus: Analyze, Number format and Column.
                 for (label, direction) in [
                     ("Sort ascending", SortDirection::Ascending),
                     ("Sort descending", SortDirection::Descending),
@@ -1122,14 +1124,17 @@ impl PaviApp {
                 // Once something is sorted, this column can break its ties.
                 let keys = self.sort_keys();
                 if !keys.is_empty() && !(keys.len() == 1 && keys[0].column == source) {
-                    for (label, direction) in [
-                        ("Then by ascending", SortDirection::Ascending),
-                        ("Then by descending", SortDirection::Descending),
-                    ] {
-                        if widgets::menu_item(ui, label, "").clicked() {
-                            chosen = Some(HeaderAction::ThenSort(source, direction));
+                    widgets::submenu(ui, "Then by", HEADER_MENU_WIDTH, |ui| {
+                        for (label, direction) in [
+                            ("Ascending", SortDirection::Ascending),
+                            ("Descending", SortDirection::Descending),
+                        ] {
+                            if widgets::menu_item(ui, label, "").clicked() {
+                                chosen = Some(HeaderAction::ThenSort(source, direction));
+                            }
                         }
-                    }
+                    })
+                    .on_hover_text("Sort ties by this column too");
                 }
                 ui.separator();
                 if header.filterable
@@ -1139,100 +1144,103 @@ impl PaviApp {
                 {
                     chosen = Some(HeaderAction::Filter(source));
                 }
-                if header.filterable
-                    && widgets::menu_item(ui, "Summarize by this column", "")
-                        .on_hover_text("Count rows or add up values for each of its values")
+                widgets::submenu(ui, "Analyze", HEADER_MENU_WIDTH, |ui| {
+                    if header.filterable
+                        && widgets::menu_item(ui, "Summarize by this column", "")
+                            .on_hover_text("Count rows or add up values for each of its values")
+                            .clicked()
+                    {
+                        chosen = Some(HeaderAction::Summarize(header.name.clone()));
+                    }
+                    if widgets::menu_item(ui, "Count values", "")
+                        .on_hover_text("Each value and how many rows hold it, as a SQL query")
                         .clicked()
-                {
-                    chosen = Some(HeaderAction::Summarize(header.name.clone()));
-                }
-                if widgets::menu_item(ui, "Add a column with a formula…", "")
-                    .on_hover_text("A new column calculated from this one and others")
-                    .clicked()
-                {
-                    chosen = Some(HeaderAction::AddColumn(source));
-                }
-                if header.summable {
-                    let ordered = !self.analysis_order().is_empty();
-                    ui.separator();
-                    widgets::menu_caption(ui, "Analyze, as a SQL query");
-                    for analysis in crate::analysis::Analysis::ALL {
-                        let enabled = ordered || !analysis.needs_order();
-                        let item = ui
-                            .add_enabled_ui(enabled, |ui| {
-                                widgets::menu_item(ui, analysis.label(), "")
-                            })
-                            .inner;
-                        let item = if enabled {
-                            item
-                        } else {
-                            item.on_disabled_hover_text(
-                                "Rows need an order: sort the grid by a column first",
-                            )
-                        };
-                        if item.clicked() {
-                            chosen = Some(HeaderAction::Analyze(source, analysis));
+                    {
+                        chosen = Some(HeaderAction::CountValues(source));
+                    }
+                    if widgets::menu_item(ui, "Profile column", "").clicked() {
+                        chosen = Some(HeaderAction::Profile(source));
+                    }
+                    if widgets::menu_item(ui, "Add a column with a formula…", "")
+                        .on_hover_text("A new column calculated from this one and others")
+                        .clicked()
+                    {
+                        chosen = Some(HeaderAction::AddColumn(source));
+                    }
+                    if header.summable {
+                        let ordered = !self.analysis_order().is_empty();
+                        ui.separator();
+                        widgets::menu_caption(ui, "As a SQL query");
+                        for analysis in crate::analysis::Analysis::ALL {
+                            let enabled = ordered || !analysis.needs_order();
+                            let item = ui
+                                .add_enabled_ui(enabled, |ui| {
+                                    widgets::menu_item(ui, analysis.label(), "")
+                                })
+                                .inner;
+                            let item = if enabled {
+                                item
+                            } else {
+                                item.on_disabled_hover_text(
+                                    "Rows need an order: sort the grid by a column first",
+                                )
+                            };
+                            if item.clicked() {
+                                chosen = Some(HeaderAction::Analyze(source, analysis));
+                            }
                         }
                     }
-                    ui.separator();
-                }
-                if widgets::menu_item(ui, "Profile column", "").clicked() {
-                    chosen = Some(HeaderAction::Profile(source));
-                }
-                if widgets::menu_item(ui, "Count values", "")
-                    .on_hover_text("Each value and how many rows hold it, as a SQL query")
-                    .clicked()
-                {
-                    chosen = Some(HeaderAction::CountValues(source));
-                }
+                });
                 if header.numeric {
                     // Only what the grid shows; copy and export keep every digit.
-                    let current = self.column_layout.number_format(source).unwrap_or_default();
-                    ui.separator();
-                    widgets::menu_caption(ui, "Number format");
-                    let mut format = current;
-                    ui.horizontal(|ui| {
-                        ui.add_space(Spacing::Sm.px());
-                        if let Some(decimals) = widgets::segmented(
-                            ui,
-                            current.decimals,
-                            &[
-                                (None, "As is", true),
-                                (Some(0), "0", true),
-                                (Some(2), ".00", true),
-                                (Some(4), ".0000", true),
-                            ],
-                        ) {
-                            format.decimals = decimals;
+                    widgets::submenu(ui, "Number format", HEADER_MENU_WIDTH, |ui| {
+                        let current = self.column_layout.number_format(source).unwrap_or_default();
+                        let mut format = current;
+                        ui.horizontal(|ui| {
+                            ui.add_space(Spacing::Sm.px());
+                            if let Some(decimals) = widgets::segmented(
+                                ui,
+                                current.decimals,
+                                &[
+                                    (None, "As is", true),
+                                    (Some(0), "0", true),
+                                    (Some(2), ".00", true),
+                                    (Some(4), ".0000", true),
+                                ],
+                            ) {
+                                format.decimals = decimals;
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            ui.add_space(Spacing::Sm.px());
+                            widgets::switch(ui, &mut format.thousands, "1,000 separators");
+                        });
+                        if format != current {
+                            chosen = Some(HeaderAction::NumberFormat(source, format));
                         }
                     });
-                    ui.horizontal(|ui| {
-                        ui.add_space(Spacing::Sm.px());
-                        widgets::switch(ui, &mut format.thousands, "1,000 separators");
-                    });
-                    if format != current {
-                        chosen = Some(HeaderAction::NumberFormat(source, format));
-                    }
-                    ui.separator();
                 }
-                if widgets::menu_item(ui, "Fit width", "").clicked() {
-                    chosen = Some(HeaderAction::Fit(source));
-                }
+                ui.separator();
                 if widgets::menu_item(ui, "Hide column", "").clicked() {
                     chosen = Some(HeaderAction::Hide(source));
                 }
-                ui.separator();
-                if widgets::menu_item(ui, "Pin columns up to here", "").clicked() {
-                    chosen = Some(HeaderAction::Pin(column + 1));
-                }
-                if self.pinned_columns() > 0
-                    && widgets::menu_item(ui, "Unpin columns", "").clicked()
-                {
-                    chosen = Some(HeaderAction::Pin(0));
-                }
-                ui.separator();
-            }
-            if widgets::menu_item(ui, "Copy name", "").clicked() {
+                widgets::submenu(ui, "Column", HEADER_MENU_WIDTH, |ui| {
+                    if widgets::menu_item(ui, "Fit width", "").clicked() {
+                        chosen = Some(HeaderAction::Fit(source));
+                    }
+                    if widgets::menu_item(ui, "Pin columns up to here", "").clicked() {
+                        chosen = Some(HeaderAction::Pin(column + 1));
+                    }
+                    if self.pinned_columns() > 0
+                        && widgets::menu_item(ui, "Unpin columns", "").clicked()
+                    {
+                        chosen = Some(HeaderAction::Pin(0));
+                    }
+                    if widgets::menu_item(ui, "Copy name", "").clicked() {
+                        chosen = Some(HeaderAction::CopyName(header.name.clone()));
+                    }
+                });
+            } else if widgets::menu_item(ui, "Copy name", "").clicked() {
                 chosen = Some(HeaderAction::CopyName(header.name.clone()));
             }
             if chosen.is_some() {

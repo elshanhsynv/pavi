@@ -605,6 +605,30 @@ pub fn menu_item(ui: &mut egui::Ui, label: &str, hint: &str) -> Response {
     response
 }
 
+/// A menu row that opens a submenu to its right on hover, for the less
+/// used actions of a menu (a column header's Analyze, Number format and
+/// Column). The submenu is `width` wide.
+pub fn submenu(
+    ui: &mut egui::Ui,
+    label: &str,
+    width: f32,
+    add_contents: impl FnOnce(&mut egui::Ui),
+) -> Response {
+    let previous = ui.spacing().button_padding;
+    ui.spacing_mut().button_padding = egui::vec2(
+        Spacing::Md.px(),
+        (theme::CONTROL_HEIGHT - ui.text_style_height(&egui::TextStyle::Body)) / 2.0,
+    );
+    let response = ui
+        .menu_button(egui::RichText::new(label).font(theme::body()), |ui| {
+            ui.set_width(width);
+            add_contents(ui);
+        })
+        .response;
+    ui.spacing_mut().button_padding = previous;
+    response
+}
+
 /// A small muted caption above a group of menu rows.
 pub fn menu_caption(ui: &mut egui::Ui, text: &str) {
     ui.add_space(Spacing::Xs.px());
