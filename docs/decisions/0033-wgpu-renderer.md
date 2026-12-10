@@ -1,6 +1,6 @@
 # 0033. Draw the window with wgpu, OpenGL as the fallback
 
-- Status: accepted
+- Status: accepted; its Windows order (Vulkan, then DirectX 12) is superseded by [0034](0034-opengl-first-on-windows.md), because both start slowly once the graphics have been idle
 - Date: 2026-12-05
 - Replaces: eframe's default glow (OpenGL) renderer, chosen by default rather than by an ADR
 

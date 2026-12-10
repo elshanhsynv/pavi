@@ -2896,7 +2896,7 @@ fn draws_with_one_graphics_api_at_a_time_before_opengl() {
     use wgpu::Backends;
     assert_eq!(
         wgpu_backends_on("windows", None),
-        [Backends::VULKAN, Backends::DX12]
+        [Backends::GL, Backends::VULKAN, Backends::DX12]
     );
     assert_eq!(wgpu_backends_on("macos", None), [Backends::METAL]);
     for os in ["linux", "freebsd"] {

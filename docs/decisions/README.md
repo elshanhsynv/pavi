@@ -59,3 +59,4 @@ What gets easier, what gets harder, what we must keep doing because of this.
 | [0031](0031-steps-undo-and-saved-views.md) | Ctrl+Z / Ctrl+Y undo and redo filters, sorts and column changes per tab; a Steps menu lists what the view applies, each with a ×, and saves views by name |
 | [0032](0032-theme-presets.md) | Four presets (GNOME, Sepia, Ocean, High contrast) change the grounds and text in dark and light; every contrast test runs over all 80 palettes |
 | [0033](0033-wgpu-renderer.md) | wgpu draws the window (Vulkan, then DirectX 12 on Windows; Metal on macOS) on the integrated GPU with small memory blocks; OpenGL through glow when none can start |
+| [0034](0034-opengl-first-on-windows.md) | On Windows wgpu starts on OpenGL, then Vulkan, then DirectX 12: Vulkan and DirectX 12 took 0.75–2 s to open the window once the graphics had been idle, OpenGL ~140 ms |
