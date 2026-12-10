@@ -246,16 +246,22 @@ pub(crate) fn wgpu_backends() -> Vec<wgpu::Backends> {
     wgpu_backends_on(std::env::consts::OS, wgpu::Backends::from_env())
 }
 
-/// Those `WGPU_BACKEND` names (`chosen`), else Vulkan (Metal on macOS), then
-/// DirectX 12 on Windows, which on the reference laptop took 15 MB more and
-/// started 100 ms later than Vulkan.
+/// Those `WGPU_BACKEND` names (`chosen`), else Metal on macOS and Vulkan
+/// elsewhere. Windows starts with OpenGL (ADR 0034): once the graphics have
+/// been idle for a few seconds, Vulkan and DirectX 12 took 0.75–2 s to open
+/// the window on the reference laptop, OpenGL under 0.2 s. Vulkan, then
+/// DirectX 12 (15 MB more than Vulkan), when OpenGL can't start.
 fn wgpu_backends_on(os: &str, chosen: Option<wgpu::Backends>) -> Vec<wgpu::Backends> {
     if let Some(chosen) = chosen {
         return vec![chosen];
     }
     match os {
         "macos" => vec![wgpu::Backends::METAL],
-        "windows" => vec![wgpu::Backends::VULKAN, wgpu::Backends::DX12],
+        "windows" => vec![
+            wgpu::Backends::GL,
+            wgpu::Backends::VULKAN,
+            wgpu::Backends::DX12,
+        ],
         _ => vec![wgpu::Backends::VULKAN],
     }
 }
