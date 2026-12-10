@@ -8,7 +8,6 @@ use std::sync::Arc;
 #[derive(Clone, Copy)]
 pub enum Icon {
     Search,
-    Sort,
     Folder,
     Refresh,
     Chart,
@@ -29,6 +28,8 @@ pub enum Icon {
     Filter,
     /// A small table: a summary.
     Table,
+    /// Three lines: the main menu.
+    Menu,
 }
 
 const ICON_STROKE: f32 = 1.5;
@@ -64,7 +65,7 @@ const SWITCH_SIZE: Vec2 = Vec2::new(36.0, 20.0);
 const SWITCH_RADIUS: u8 = 10;
 const SWITCH_KNOB_INSET: f32 = 2.5;
 const SWITCH_LABEL_WIDTH: f32 = 320.0;
-/// An accent swatch in the file menu: its circle and the ring around the
+/// An accent swatch in the main menu: its circle and the ring around the
 /// chosen one.
 const SWATCH_SIZE: f32 = 22.0;
 const SWATCH_RADIUS: f32 = 8.0;
@@ -131,11 +132,6 @@ pub fn icon(ui: &egui::Ui, center: Pos2, glyph: Icon, color: Color32) {
             line(&[(1.8, 1.8), (6.0, 6.0)]);
         }
         // GNOME's view-sort: three lines, each shorter than the last.
-        Icon::Sort => {
-            line(&[(-6.0, -4.5), (6.0, -4.5)]);
-            line(&[(-6.0, 0.0), (2.0, 0.0)]);
-            line(&[(-6.0, 4.5), (-2.0, 4.5)]);
-        }
         Icon::Folder => line(&[
             (-6.5, -5.0),
             (-6.5, 5.5),
@@ -259,6 +255,11 @@ pub fn icon(ui: &egui::Ui, center: Pos2, glyph: Icon, color: Color32) {
             (-4.5, 6.0),
             (-4.5, -6.0),
         ]),
+        Icon::Menu => {
+            for y in [-4.5, 0.0, 4.5] {
+                line(&[(-6.0, y), (6.0, y)]);
+            }
+        }
     }
 }
 
@@ -420,6 +421,35 @@ pub fn menu(
 ) -> Response {
     let id = egui::Id::new(("menu", id_salt));
     let response = tool(ui, glyph, label, selected, true);
+    if response.clicked() {
+        ui.memory_mut(|memory| memory.toggle_popup(id));
+    }
+    egui::popup_below_widget(
+        ui,
+        id,
+        &response,
+        egui::PopupCloseBehavior::CloseOnClickOutside,
+        |ui| {
+            ui.set_width(width);
+            ui.spacing_mut().item_spacing = Spacing::Sm.vec(Spacing::Xs);
+            body(ui);
+        },
+    );
+    response
+}
+
+/// An icon-only button that opens a popup below it, without a chevron: the
+/// header bar's main menu. Close it with `close_menu`.
+pub fn icon_menu(
+    ui: &mut egui::Ui,
+    id_salt: &str,
+    glyph: Icon,
+    width: f32,
+    body: impl FnOnce(&mut egui::Ui),
+) -> Response {
+    let id = egui::Id::new(("menu", id_salt));
+    let open = ui.memory(|memory| memory.is_popup_open(id));
+    let response = tool(ui, Some(glyph), "", open, false);
     if response.clicked() {
         ui.memory_mut(|memory| memory.toggle_popup(id));
     }

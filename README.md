@@ -34,7 +34,7 @@ Download the archive for your system from the [latest release](https://github.co
 - Filters with `AND` / `OR`, `IN`, `BETWEEN`, `LIKE`, `starts with`, `ends with`, `IS NULL` and `* contains` (any column). Build them by clicking: tick values, give a range or a period such as "Last 30 days", then remove parts as chips.
 - Sort by up to 8 columns, on files of any size (large sorts spill to temporary files). Filtered scans skip pages and row groups using statistics, page indexes and bloom filters.
 - Add columns with formulas, checked as you type. Summaries and pivots without SQL, written out as SQL you can edit.
-- Undo and redo, a Steps menu that lists what the view applies, and views saved by name that apply to any file with the same columns.
+- Undo and redo, a Steps list (in the View menu) that shows what the view applies, and views saved by name that apply to any file with the same columns.
 
 **SQL**
 - `SELECT [DISTINCT]`, `WHERE`, `GROUP BY`, `HAVING`, `ORDER BY`, `LIMIT`, aliases, joins between open tabs, subqueries, `UNION [ALL]`, `WITH`.

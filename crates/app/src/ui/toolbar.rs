@@ -5,7 +5,7 @@ use super::{
     widgets::{self, Icon},
 };
 
-/// Columns listed in the Sort and Columns menus; narrow the search to reach the rest.
+/// Columns listed on the View menu's Sort and Columns pages; narrow the search to reach the rest.
 const MENU_COLUMNS: usize = 128;
 /// Below this window width the Sort, Columns and Export buttons drop their labels,
 /// so the filter box keeps a usable width.
@@ -17,8 +17,18 @@ const FOLDER_HINT_CHARS: usize = 26;
 /// The box the PAVI mark is painted in, at the left of the top bar.
 const MARK_SIZE: f32 = 24.0;
 
+/// The page the View menu shows; remembered while the app runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ViewPage {
+    #[default]
+    Sort,
+    Columns,
+    Steps,
+}
+
 impl PaviApp {
-    /// The one bar above the data: file, workspace, filter, tools, window controls.
+    /// The one bar above the data: file, workspace, filter, then the View, Analyze
+    /// and Export menus, the Inspector toggle, the main menu and the window controls.
     pub(in crate::app) fn show_top_bar(&mut self, ctx: &egui::Context) {
         let available = self.toolbar_availability();
         let compact = ctx.screen_rect().width() < COMPACT_BAR_WIDTH;
@@ -75,7 +85,8 @@ impl PaviApp {
                             self.window_controls(ui);
                             ui.add_space(Spacing::Sm.px());
                         }
-                        self.panel_toggles(ui, available);
+                        self.main_menu(ui);
+                        self.inspector_toggle(ui, available);
                         widgets::divider(ui);
                         ui.add_enabled_ui(available.enabled(ToolbarCommand::Export), |ui| {
                             widgets::menu(
@@ -91,32 +102,9 @@ impl PaviApp {
                             )
                             .on_hover_text("Export or copy");
                         });
+                        self.analyze_menu(ui, available, label("Analyze"));
                         ui.add_enabled_ui(self.dataset.is_some(), |ui| {
-                            widgets::menu(
-                                ui,
-                                "columns",
-                                Some(Icon::Columns),
-                                label("Columns"),
-                                false,
-                                340.0,
-                                |ui| {
-                                    self.columns_menu(ui);
-                                },
-                            )
-                            .on_hover_text("Show, hide, reorder and resize columns");
-                            self.sort_menu(ui, compact);
-                            widgets::menu(
-                                ui,
-                                "steps",
-                                Some(Icon::History),
-                                label("Steps"),
-                                false,
-                                super::steps::STEPS_MENU_WIDTH,
-                                |ui| {
-                                    self.steps_menu(ui);
-                                },
-                            )
-                            .on_hover_text("Undo, the steps applied to this view, and saved views");
+                            self.view_menu(ui, label("View"));
                         });
                         ui.add_space(Spacing::Sm.px());
                         self.filter_box(ui, available);
@@ -214,14 +202,7 @@ impl PaviApp {
         let mut browse_import = false;
         let mut new_tab = false;
         let mut refresh = false;
-        let mut compare = false;
-        let mut theme_choice = None;
-        let mut accent_choice = None;
-        let mut preset_choice = None;
-        let mut zoom = None;
-        let mut shortcuts = false;
         let mut clear_recent = false;
-        let mut open_logs = false;
         let response = widgets::menu(ui, "file", Some(Icon::Folder), &label, false, 420.0, |ui| {
             let path_box = ui.add(
                 egui::TextEdit::singleline(&mut self.path_input)
@@ -249,91 +230,7 @@ impl PaviApp {
                     ui.ctx().copy_text(dataset.path.display().to_string());
                     widgets::close_menu(ui);
                 }
-                if self.tab_count() > 1 {
-                    compare = widgets::menu_item(ui, "Compare with another tab…", "")
-                        .on_hover_text("Columns and rows of this tab against another one")
-                        .clicked();
-                }
             }
-            ui.separator();
-            ui.horizontal(|ui| {
-                ui.add_space(Spacing::Md.px());
-                ui.label(RichText::new("Theme").color(theme::muted()));
-                ui.add_space(Spacing::Sm.px());
-                if let Some(choice) = widgets::segmented(
-                    ui,
-                    self.session.preferences.theme,
-                    &[
-                        (ThemeChoice::Dark, "Dark", true),
-                        (ThemeChoice::Light, "Light", true),
-                        (ThemeChoice::System, "System", true),
-                    ],
-                ) {
-                    theme_choice = Some(choice);
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.add_space(Spacing::Md.px());
-                ui.label(RichText::new("Style").color(theme::muted()));
-                ui.add_space(Spacing::Sm.px());
-                let presets =
-                    crate::session::Preset::ALL.map(|preset| (preset, preset.label(), true));
-                if let Some(preset) =
-                    widgets::segmented(ui, self.session.preferences.preset, &presets)
-                {
-                    preset_choice = Some(preset);
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.add_space(Spacing::Md.px());
-                ui.label(RichText::new("Accent").color(theme::muted()));
-                ui.add_space(Spacing::Sm.px());
-                ui.spacing_mut().item_spacing.x = Spacing::Xs.px();
-                let current = self.session.preferences.accent;
-                for accent in Accent::ALL {
-                    if widgets::accent_swatch(
-                        ui,
-                        theme::accent_swatch(accent),
-                        accent == current,
-                        accent.label(),
-                    )
-                    .clicked()
-                    {
-                        accent_choice = Some(accent);
-                    }
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.add_space(Spacing::Md.px());
-                ui.label(RichText::new("Zoom").color(theme::muted()));
-                ui.add_space(Spacing::Sm.px());
-                let current = ui.ctx().zoom_factor();
-                if ui
-                    .small_button("−")
-                    .on_hover_text("Zoom out (Ctrl+-)")
-                    .clicked()
-                {
-                    zoom = Some(current - 0.1);
-                }
-                if ui
-                    .small_button(format!("{}%", (current * 100.0).round()))
-                    .on_hover_text("Normal size (Ctrl+0)")
-                    .clicked()
-                {
-                    zoom = Some(1.0);
-                }
-                if ui
-                    .small_button("+")
-                    .on_hover_text("Zoom in (Ctrl+=)")
-                    .clicked()
-                {
-                    zoom = Some(current + 0.1);
-                }
-            });
-            shortcuts = widgets::menu_item(ui, "Keyboard shortcuts", "F1").clicked();
-            open_logs = widgets::menu_item(ui, "Open log folder", "")
-                .on_hover_text("The log and any crash reports, to send with a bug report")
-                .clicked();
             if !self.session.recent_files.is_empty() {
                 ui.separator();
                 widgets::menu_caption(ui, "Recent");
@@ -360,10 +257,7 @@ impl PaviApp {
                 || browse_import
                 || new_tab
                 || refresh
-                || compare
-                || shortcuts
                 || clear_recent
-                || open_logs
             {
                 widgets::close_menu(ui);
             }
@@ -390,29 +284,8 @@ impl PaviApp {
         if refresh {
             self.reload_document();
         }
-        if compare {
-            self.open_compare();
-        }
-        if let Some(accent) = accent_choice {
-            self.set_accent(accent);
-        }
-        if let Some(preset) = preset_choice {
-            self.set_preset(preset);
-        }
-        if let Some(choice) = theme_choice {
-            self.set_theme_choice(choice);
-        }
-        if let Some(zoom) = zoom {
-            self.set_zoom(ui.ctx(), zoom);
-        }
-        if shortcuts {
-            self.show_shortcuts = true;
-        }
         if clear_recent {
             self.clear_recent_files();
-        }
-        if open_logs {
-            self.open_log_folder();
         }
         if let Some(path) = open {
             self.open_path(path);
@@ -563,22 +436,56 @@ impl PaviApp {
         );
     }
 
-    fn sort_menu(&mut self, ui: &mut egui::Ui, compact: bool) {
+    /// Sort, Columns and Steps in one popup, one page at a time.
+    fn view_menu(&mut self, ui: &mut egui::Ui, label: &str) {
+        let keys = self.sort_keys();
+        let sorted = (!keys.is_empty()).then(|| self.describe_sort(keys));
+        let hint = sorted.as_ref().map_or_else(
+            || "Sort, columns, undo and saved views".to_owned(),
+            |sorted| format!("Sorted by {sorted}"),
+        );
+        let page_id = egui::Id::new("view_menu_page");
+        let mut page = ui
+            .data(|data| data.get_temp::<ViewPage>(page_id))
+            .unwrap_or_default();
+        widgets::menu(
+            ui,
+            "view",
+            Some(Icon::Columns),
+            label,
+            sorted.is_some(),
+            super::steps::STEPS_MENU_WIDTH,
+            |ui| {
+                if let Some(choice) = widgets::segmented(
+                    ui,
+                    page,
+                    &[
+                        (ViewPage::Sort, "Sort", true),
+                        (ViewPage::Columns, "Columns", true),
+                        (ViewPage::Steps, "Steps", true),
+                    ],
+                ) {
+                    page = choice;
+                    ui.data_mut(|data| data.insert_temp(page_id, page));
+                }
+                ui.separator();
+                match page {
+                    ViewPage::Sort => self.sort_page(ui),
+                    ViewPage::Columns => self.columns_menu(ui),
+                    ViewPage::Steps => self.steps_menu(ui),
+                }
+            },
+        )
+        .on_hover_text(hint);
+    }
+
+    fn sort_page(&mut self, ui: &mut egui::Ui) {
         let names = self
             .dataset
             .as_ref()
             .map(|dataset| dataset.column_names.clone())
             .unwrap_or_default();
-        let keys = self.sort_keys();
-        let sorted = (!keys.is_empty()).then(|| self.describe_sort(keys));
-        let hint = sorted
-            .as_ref()
-            .map_or_else(|| "Sort".to_owned(), |sorted| format!("Sorted by {sorted}"));
-        let label = if compact {
-            ""
-        } else {
-            sorted.as_deref().unwrap_or("Sort")
-        };
+        let sorted = !self.sort_keys().is_empty();
         let mut toggle = None;
         let mut clear = false;
         // A SQL result is in the order its query gives; only running it again undoes a sort.
@@ -586,52 +493,103 @@ impl PaviApp {
             .filtered
             .as_ref()
             .is_some_and(|filtered| filtered.kind == QueryKind::Sql);
-        widgets::menu(
-            ui,
-            "sort",
-            Some(Icon::Sort),
-            label,
-            sorted.is_some(),
-            260.0,
-            |ui| {
-                if sorted.is_some() {
-                    if sql_result {
-                        widgets::menu_caption(ui, "Run the query again for its own order.");
-                    } else {
-                        clear = widgets::menu_item(ui, "Back to file order", "").clicked();
+        if sorted {
+            if sql_result {
+                widgets::menu_caption(ui, "Run the query again for its own order.");
+            } else {
+                clear = widgets::menu_item(ui, "Back to file order", "").clicked();
+            }
+            ui.separator();
+        }
+        egui::ScrollArea::vertical()
+            .id_salt("sort_columns")
+            .max_height(320.0)
+            .show(ui, |ui| {
+                for (column, name) in names.iter().enumerate().take(MENU_COLUMNS) {
+                    if widgets::menu_item(ui, &self.sort_heading(column, name), "").clicked() {
+                        toggle = Some(column);
                     }
-                    ui.separator();
                 }
-                egui::ScrollArea::vertical()
-                    .max_height(320.0)
-                    .show(ui, |ui| {
-                        for (column, name) in names.iter().enumerate().take(MENU_COLUMNS) {
-                            if widgets::menu_item(ui, &self.sort_heading(column, name), "")
-                                .clicked()
-                            {
-                                toggle = Some(column);
-                            }
-                        }
-                    });
-                if names.len() > MENU_COLUMNS {
-                    widgets::menu_caption(
-                        ui,
-                        &format!(
-                            "First {MENU_COLUMNS} columns. Right-click a grid header to sort any column."
-                        ),
-                    );
-                }
-                if clear || toggle.is_some() {
-                    widgets::close_menu(ui);
-                }
-            },
-        )
-        .on_hover_text(hint);
+            });
+        if names.len() > MENU_COLUMNS {
+            widgets::menu_caption(
+                ui,
+                &format!(
+                    "First {MENU_COLUMNS} columns. Right-click a grid header to sort any column."
+                ),
+            );
+        }
+        if clear || toggle.is_some() {
+            widgets::close_menu(ui);
+        }
         if clear {
             self.clear_sort();
         }
         if let Some(column) = toggle {
             self.toggle_sort(column);
+        }
+    }
+
+    /// Tools that make something new from the data: a summary, a chart, a
+    /// calculated column, a profile or a comparison.
+    fn analyze_menu(&mut self, ui: &mut egui::Ui, available: ToolbarAvailability, label: &str) {
+        let mut summarize = false;
+        let mut formula = false;
+        let mut chart = false;
+        let mut profile = false;
+        let mut compare = false;
+        let tabs = self.tab_count();
+        ui.add_enabled_ui(available.enabled(ToolbarCommand::Charts), |ui| {
+            widgets::menu(
+                ui,
+                "analyze",
+                Some(Icon::Chart),
+                label,
+                false,
+                300.0,
+                |ui| {
+                    summarize = widgets::menu_item(ui, "Summarize…", "")
+                        .on_hover_text("Rows by a column, with counts, totals or averages")
+                        .clicked();
+                    chart = widgets::menu_item(ui, "Chart…", "")
+                        .on_hover_text("A bar or line chart of the file, a query or this result")
+                        .clicked();
+                    formula = widgets::menu_item(ui, "Add a column…", "")
+                        .on_hover_text("A column with a formula, such as price * qty")
+                        .clicked();
+                    ui.separator();
+                    profile = widgets::menu_item(ui, "Profile all columns", "")
+                    .on_hover_text(
+                        "Nulls, distinct values, min, max and mean of every column, in one scan",
+                    )
+                    .clicked();
+                    if tabs > 1 {
+                        compare = widgets::menu_item(ui, "Compare with another tab…", "")
+                            .on_hover_text("Columns and rows of this tab against another one")
+                            .clicked();
+                    }
+                    if summarize || chart || formula || profile || compare {
+                        widgets::close_menu(ui);
+                    }
+                },
+            )
+            .on_hover_text("Summarize, chart, add a column, profile or compare");
+        });
+        if summarize {
+            self.open_summarize(None);
+        }
+        if chart {
+            self.chart.visible = true;
+            self.persist_session();
+        }
+        if formula {
+            self.open_formula(None);
+        }
+        if profile {
+            self.run_file_profile();
+        }
+        if compare {
+            self.open_compare();
         }
     }
 
@@ -810,8 +768,7 @@ impl PaviApp {
         }
     }
 
-    /// Refresh, Charts and Inspector, laid out right to left.
-    fn panel_toggles(&mut self, ui: &mut egui::Ui, available: ToolbarAvailability) {
+    fn inspector_toggle(&mut self, ui: &mut egui::Ui, available: ToolbarAvailability) {
         if ui
             .add_enabled_ui(available.enabled(ToolbarCommand::Inspector), |ui| {
                 widgets::tool_button(ui, Some(Icon::Panel), "", self.show_inspector)
@@ -823,55 +780,119 @@ impl PaviApp {
             self.show_inspector = !self.show_inspector;
             self.persist_session();
         }
-        if ui
-            .add_enabled_ui(available.enabled(ToolbarCommand::Charts), |ui| {
-                widgets::tool_button(ui, Some(Icon::Plus), "", self.formula.visible)
-            })
-            .inner
-            .on_hover_text("Add a column with a formula, such as price * qty")
-            .clicked()
-        {
-            if self.formula.visible {
-                self.formula.visible = false;
-            } else {
-                self.open_formula(None);
+    }
+
+    /// The app's own settings and help, apart from any file.
+    fn main_menu(&mut self, ui: &mut egui::Ui) {
+        let mut theme_choice = None;
+        let mut accent_choice = None;
+        let mut preset_choice = None;
+        let mut zoom = None;
+        let mut shortcuts = false;
+        let mut open_logs = false;
+        widgets::icon_menu(ui, "main", Icon::Menu, 420.0, |ui| {
+            widgets::menu_caption(ui, "Appearance");
+            ui.horizontal(|ui| {
+                ui.add_space(Spacing::Md.px());
+                ui.label(RichText::new("Theme").color(theme::muted()));
+                ui.add_space(Spacing::Sm.px());
+                if let Some(choice) = widgets::segmented(
+                    ui,
+                    self.session.preferences.theme,
+                    &[
+                        (ThemeChoice::Dark, "Dark", true),
+                        (ThemeChoice::Light, "Light", true),
+                        (ThemeChoice::System, "System", true),
+                    ],
+                ) {
+                    theme_choice = Some(choice);
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.add_space(Spacing::Md.px());
+                ui.label(RichText::new("Style").color(theme::muted()));
+                ui.add_space(Spacing::Sm.px());
+                let presets =
+                    crate::session::Preset::ALL.map(|preset| (preset, preset.label(), true));
+                if let Some(preset) =
+                    widgets::segmented(ui, self.session.preferences.preset, &presets)
+                {
+                    preset_choice = Some(preset);
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.add_space(Spacing::Md.px());
+                ui.label(RichText::new("Accent").color(theme::muted()));
+                ui.add_space(Spacing::Sm.px());
+                ui.spacing_mut().item_spacing.x = Spacing::Xs.px();
+                let current = self.session.preferences.accent;
+                for accent in Accent::ALL {
+                    if widgets::accent_swatch(
+                        ui,
+                        theme::accent_swatch(accent),
+                        accent == current,
+                        accent.label(),
+                    )
+                    .clicked()
+                    {
+                        accent_choice = Some(accent);
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.add_space(Spacing::Md.px());
+                ui.label(RichText::new("Zoom").color(theme::muted()));
+                ui.add_space(Spacing::Sm.px());
+                let current = ui.ctx().zoom_factor();
+                if ui
+                    .small_button("−")
+                    .on_hover_text("Zoom out (Ctrl+-)")
+                    .clicked()
+                {
+                    zoom = Some(current - 0.1);
+                }
+                if ui
+                    .small_button(format!("{}%", (current * 100.0).round()))
+                    .on_hover_text("Normal size (Ctrl+0)")
+                    .clicked()
+                {
+                    zoom = Some(1.0);
+                }
+                if ui
+                    .small_button("+")
+                    .on_hover_text("Zoom in (Ctrl+=)")
+                    .clicked()
+                {
+                    zoom = Some(current + 0.1);
+                }
+            });
+            ui.separator();
+            shortcuts = widgets::menu_item(ui, "Keyboard shortcuts", "F1").clicked();
+            open_logs = widgets::menu_item(ui, "Open log folder", "")
+                .on_hover_text("The log and any crash reports, to send with a bug report")
+                .clicked();
+            if shortcuts || open_logs {
+                widgets::close_menu(ui);
             }
+        })
+        .on_hover_text("Appearance, keyboard shortcuts and the log folder");
+        if let Some(accent) = accent_choice {
+            self.set_accent(accent);
         }
-        if ui
-            .add_enabled_ui(available.enabled(ToolbarCommand::Charts), |ui| {
-                widgets::tool_button(ui, Some(Icon::Table), "", self.summarize.visible)
-            })
-            .inner
-            .on_hover_text("Summarize: rows by a column, with counts, totals or averages")
-            .clicked()
-        {
-            if self.summarize.visible {
-                self.summarize.cancel();
-                self.summarize.visible = false;
-            } else {
-                self.open_summarize(None);
-            }
+        if let Some(preset) = preset_choice {
+            self.set_preset(preset);
         }
-        if ui
-            .add_enabled_ui(available.enabled(ToolbarCommand::Charts), |ui| {
-                widgets::tool_button(ui, Some(Icon::Chart), "", self.chart.visible)
-            })
-            .inner
-            .on_hover_text("Charts")
-            .clicked()
-        {
-            self.chart.visible = !self.chart.visible;
-            self.persist_session();
+        if let Some(choice) = theme_choice {
+            self.set_theme_choice(choice);
         }
-        if ui
-            .add_enabled_ui(available.enabled(ToolbarCommand::Refresh), |ui| {
-                widgets::tool_button(ui, Some(Icon::Refresh), "", false)
-            })
-            .inner
-            .on_hover_text("Reload from disk (Ctrl+R)")
-            .clicked()
-        {
-            self.reload_document();
+        if let Some(zoom) = zoom {
+            self.set_zoom(ui.ctx(), zoom);
+        }
+        if shortcuts {
+            self.show_shortcuts = true;
+        }
+        if open_logs {
+            self.open_log_folder();
         }
     }
 

@@ -87,7 +87,7 @@ pub enum Accent {
 }
 
 impl Accent {
-    /// Every accent, in the order the file menu shows them.
+    /// Every accent, in the order the main menu shows them.
     pub const ALL: [Self; 10] = [
         Self::Blue,
         Self::Teal,
@@ -139,7 +139,7 @@ pub enum Preset {
 }
 
 impl Preset {
-    /// Every preset, in the order the file menu shows them.
+    /// Every preset, in the order the main menu shows them.
     pub const ALL: [Self; 4] = [Self::Gnome, Self::Sepia, Self::Ocean, Self::HighContrast];
 
     /// Its place in [`Self::ALL`], which is also its place in

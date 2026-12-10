@@ -117,7 +117,7 @@ crates/app/src/                (pavi)
 ├── session.rs      SessionState (serde: recent files, history, saved queries, saved views (`GridView`), layouts, zoom, style preset, tab views), SessionStore (JSON in the platform's folder, `session_dir`), ThemeChoice
 ├── sql_editor.rs   SQL tokens for highlighting, word-at-cursor completions, column quoting
 └── ui/             (mounted via #[path = "ui/mod.rs"] inside app.rs; every file is `impl PaviApp`)
-    ├── toolbar.rs     top bar: file menu (path box, open file or folder, new tab, recent), Grid/SQL switch, filter box, Sort/Columns/Export menus, window controls, window resize strips
+    ├── toolbar.rs     top bar: file menu (path box, open file or folder, new tab, recent), Grid/SQL switch, filter box, View (Sort/Columns/Steps pages), Analyze and Export menus, Inspector toggle, main menu (appearance, shortcuts, log folder), window controls, window resize strips
     ├── tabs.rs        tab strip under the top bar (from two tabs on); drag to reorder
     ├── shortcuts.rs   the keyboard shortcuts window (F1) and the one list of shortcuts
     ├── import.rs      Import options window; open_import_dialog, apply_import (reads again in its tab, keeping filter and sort)
@@ -158,7 +158,7 @@ None. No crate defines `[features]`, there are no optional dependencies, no `bui
 
 | Piece | Responsibility | Ref |
 |---|---|---|
-| `show_top_bar` | File menu (path box + Enter → open a file or folder, Open file, Open folder, New tab, Reload, Recent), Grid/SQL switch, filter box, Sort menu, Columns menu (types, pinned header, column layout), Export menu, Reload, Charts, Inspector, window buttons | `ui/toolbar.rs` |
+| `show_top_bar` | File menu (path box + Enter → open a file or folder, Open file, Open folder, New tab, Reload, Recent), Grid/SQL switch, filter box, View menu (Sort, Columns: types, pinned header, column layout; Steps), Analyze menu (Summarize, Chart, Add a column, Profile all columns, Compare), Export menu, Inspector toggle, main menu (Theme, Style, Accent, Zoom, Keyboard shortcuts, Open log folder), window buttons | `ui/toolbar.rs` |
 | `show_tab_strip` | One tab per open file or folder; click shows, × or middle click closes, + opens an empty tab. Drawn only with two or more tabs | `ui/tabs.rs` |
 | `show_grid` / `show_grid_content` | Source grid via `TableBuilder::body.rows()` (virtualized); requests pages for rendered rows | `ui/grid.rs:11-196` |
 | `show_filtered_grid` | Same, over `FilteredGrid.batches`; asks for more when the last row is rendered | `ui/grid.rs:198-386` |
