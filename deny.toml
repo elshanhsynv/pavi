@@ -9,10 +9,6 @@ all-features = true
 unmaintained = "workspace"
 yanked = "deny"
 ignore = [
-    # quick-xml 0.30 comes only from eframe's Linux accessibility stack (zbus_xml), which parses
-    # D-Bus introspection XML from the system, never user files. Remove when eframe is upgraded.
-    { id = "RUSTSEC-2026-0194", reason = "quick-xml via eframe/zbus_xml; no user-controlled XML" },
-    { id = "RUSTSEC-2026-0195", reason = "quick-xml via eframe/zbus_xml; no user-controlled XML" },
     # chrono is marked unmaintained (not a vulnerability). Every arrow crate depends on it for
     # dates and times, so it can't be dropped; remove this when arrow moves off it.
     { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained; required by arrow, no replacement" },
@@ -48,7 +44,9 @@ wildcards = "deny"
 allow-wildcard-paths = true
 deny = [
     # Architecture rule: no async runtime (see docs/decisions/0001-no-async-runtime.md).
-    { crate = "tokio", reason = "PAVI uses std threads and bounded channels, not an async runtime" },
+    # wasm-bindgen-futures (from eframe, wgpu, winit and rfd) names tokio only for emscripten
+    # builds with an unstable cfg flag, which PAVI never makes; it is the one crate allowed to.
+    { crate = "tokio", wrappers = ["wasm-bindgen-futures"], reason = "PAVI uses std threads and bounded channels, not an async runtime" },
     { crate = "async-std", reason = "PAVI uses std threads and bounded channels, not an async runtime" },
 ]
 

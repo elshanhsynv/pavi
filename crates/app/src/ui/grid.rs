@@ -57,6 +57,10 @@ impl PaviApp {
             ui.set_min_size(ui.available_size());
             ui.spacing_mut().item_spacing = Spacing::None.vec(Spacing::None);
             ui.spacing_mut().interact_size.y = ROW_HEIGHT;
+            // No springing past the ends: the grid moves its row window under
+            // the scroll offset, and a spring-back's speed would carry over
+            // into the moved window. A jump past the end stops at the end.
+            ui.spacing_mut().scroll.kinetic.rubber_band = false;
             self.show_grid_content(ui);
         });
     }
@@ -205,6 +209,9 @@ impl PaviApp {
                     let mut table = TableBuilder::new(ui)
                         .id_salt(table_id)
                         .striped(true)
+                        // Rows are exactly ROW_HEIGHT and columns their own
+                        // widths: the row and scrollbar arithmetic counts on it.
+                        .cell_margin(egui::Margin::ZERO)
                         .resizable(true)
                         .cell_layout(Layout::left_to_right(Align::Center))
                         .column(Column::exact(gutter));
@@ -306,10 +313,14 @@ impl PaviApp {
                             );
                         })
                 });
-                (output.inner, output.state.offset.x, output.inner_rect)
+                (
+                    output.inner,
+                    output.state.clamped_offset().x,
+                    output.inner_rect,
+                )
             })
             .inner;
-        let table_offset = body.state.offset.y;
+        let table_offset = body.state.clamped_offset().y;
         self.visible_rows = fully_visible(
             table_offset,
             body.inner_rect.height(),
@@ -526,6 +537,9 @@ impl PaviApp {
                     let mut table = TableBuilder::new(ui)
                         .id_salt(table_id)
                         .striped(true)
+                        // Rows are exactly ROW_HEIGHT and columns their own
+                        // widths: the row and scrollbar arithmetic counts on it.
+                        .cell_margin(egui::Margin::ZERO)
                         .resizable(true)
                         .cell_layout(Layout::left_to_right(Align::Center))
                         .column(Column::exact(gutter));
@@ -626,12 +640,15 @@ impl PaviApp {
                 })
             })
             .inner;
-        self.grid_view_x = (output.state.offset.x, output.inner_rect.width() - gutter);
+        self.grid_view_x = (
+            output.state.clamped_offset().x,
+            output.inner_rect.width() - gutter,
+        );
         self.keep_dragged_widths(ui.ctx(), &headers, frame.drawn_widths());
         self.draw_pinned(ui, frame, &headers, table_area, output.inner.inner_rect);
         // The rows wholly in view: the scrollbar's thumb and its end.
         let visible = fully_visible(
-            output.inner.state.offset.y,
+            output.inner.state.clamped_offset().y,
             output.inner.inner_rect.height(),
             header_rows,
             ui_row_count(rows),
@@ -679,7 +696,7 @@ impl PaviApp {
                 u32::try_from(crate::cast::count(f64::from(width.round()))).unwrap_or(u32::MAX)
             })
             .collect::<Vec<_>>();
-        let id = egui::Id::new(("grid_columns", key));
+        let id = egui::Id::unique(("grid_columns", key));
         let previous = self.grid_table_ids[slot].replace(id);
         (id, previous.filter(|previous| *previous != id))
     }
@@ -777,7 +794,7 @@ impl PaviApp {
             }
             if chosen.is_some() {
                 self.cell_action = chosen;
-                ui.close_menu();
+                ui.close();
             }
         });
     }
@@ -907,7 +924,7 @@ impl PaviApp {
     }
 
     pub(in crate::app) fn handle_grid_keyboard(&mut self, ctx: &egui::Context, first_row: u64) {
-        if ctx.wants_keyboard_input() || self.grid.rows == 0 || self.grid.columns == 0 {
+        if ctx.egui_wants_keyboard_input() || self.grid.rows == 0 || self.grid.columns == 0 {
             return;
         }
         let page = self.page_rows();
@@ -1049,7 +1066,7 @@ impl PaviApp {
     ) {
         let (rect, response) = ui.allocate_exact_size(ui.max_rect().size(), egui::Sense::click());
         response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &header.name)
+            egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &header.name)
         });
         header_fill(ui, rect, response.hovered());
         if selected_column == Some(column) {
@@ -1267,7 +1284,7 @@ impl PaviApp {
             }
             if chosen.is_some() {
                 self.header_action = chosen;
-                ui.close_menu();
+                ui.close();
             }
         });
     }
@@ -1541,7 +1558,7 @@ fn data_column(width: f32) -> Column {
 
 /// Id of the find box, so Ctrl+Shift+F can focus it.
 pub fn find_box_id() -> egui::Id {
-    egui::Id::new("find_box")
+    egui::Id::unique("find_box")
 }
 
 /// Where this frame's header cells were drawn.
@@ -1595,7 +1612,7 @@ fn pinned_scope(
     ui: &mut egui::Ui,
     rect: egui::Rect,
     clip: egui::Rect,
-    id: impl std::hash::Hash,
+    id: impl std::hash::Hash + std::fmt::Debug,
     body: impl FnOnce(&mut egui::Ui),
 ) {
     ui.scope_builder(egui::UiBuilder::new().max_rect(rect).id_salt(id), |ui| {
@@ -1635,7 +1652,7 @@ pub(in crate::app) fn row_scrollbar(
 ) -> Option<u64> {
     let response = ui.interact(
         rect,
-        ui.id().with("pavi_row_scrollbar"),
+        ui.scope_id().with("pavi_row_scrollbar"),
         egui::Sense::click_and_drag(),
     );
     let visible = (last.saturating_sub(first) + 1).clamp(1, total.max(1));
@@ -1764,12 +1781,7 @@ struct CellLook {
 fn cell_value(ui: &mut egui::Ui, text: &str, look: CellLook) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(ui.max_rect().size(), egui::Sense::click());
     response.widget_info(|| {
-        egui::WidgetInfo::selected(
-            egui::WidgetType::SelectableLabel,
-            ui.is_enabled(),
-            look.selected,
-            text,
-        )
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), look.selected, text)
     });
     let painter = ui.painter_at(rect);
     if look.selected {
@@ -1813,7 +1825,7 @@ fn cell_value(ui: &mut egui::Ui, text: &str, look: CellLook) -> egui::Response {
         egui::TextFormat::simple(theme::body(), color),
     );
     job.wrap = egui::text::TextWrapping::truncate_at_width((rect.width() - pad * 2.0).max(0.0));
-    let galley = ui.fonts(|fonts| fonts.layout_job(job));
+    let galley = ui.painter().layout_job(job);
     let x = if look.numeric {
         rect.right() - pad - galley.size().x
     } else {

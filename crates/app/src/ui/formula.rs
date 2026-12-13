@@ -20,7 +20,7 @@ const INSERT_MENU_WIDTH: f32 = 300.0;
 const INSERT_MENU_HEIGHT: f32 = 320.0;
 
 fn formula_editor_id() -> egui::Id {
-    egui::Id::new("formula_editor")
+    egui::Id::unique("formula_editor")
 }
 
 impl PaviApp {
@@ -325,7 +325,7 @@ impl PaviApp {
             .cursor
             .char_range()
             .map(|range| {
-                let (a, b) = (range.primary.index, range.secondary.index);
+                let (a, b) = (range.primary.index.0, range.secondary.index.0);
                 (a.min(b).min(length), a.max(b).min(length))
             })
             .unwrap_or((length, length));

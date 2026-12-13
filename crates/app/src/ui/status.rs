@@ -57,21 +57,21 @@ pub fn percent(fraction: f32) -> String {
 
 /// Id of the "go to row" box, so Ctrl+G can focus it.
 pub fn jump_box_id() -> egui::Id {
-    egui::Id::new("jump_row")
+    egui::Id::unique("jump_row")
 }
 
 /// Draws the status bar. Returns `true` when the user asked to jump to the typed row.
-pub fn show(ctx: &egui::Context, status: StatusBar<'_>) -> bool {
+pub fn show(ui: &mut egui::Ui, status: StatusBar<'_>) -> bool {
     let mut jump = false;
-    egui::TopBottomPanel::bottom("status_bar")
-        .exact_height(theme::STATUS_HEIGHT)
+    egui::Panel::bottom("status_bar")
+        .exact_size(theme::STATUS_HEIGHT)
         .resizable(false)
         .frame(
             egui::Frame::new()
                 .fill(theme::panel())
                 .inner_margin(Spacing::Lg.symmetric(Spacing::None)),
         )
-        .show(ctx, |ui| {
+        .show(ui, |ui| {
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = Spacing::Md.px();
                 ui.spacing_mut().interact_size.y = STATUS_CONTROL_HEIGHT;
@@ -140,14 +140,18 @@ pub fn show(ctx: &egui::Context, status: StatusBar<'_>) -> bool {
                         let response = ui.add(
                             egui::TextEdit::singleline(status.jump_input)
                                 .id(jump_box_id())
-                                .desired_width(JUMP_BOX_WIDTH)
+                                // The width includes the margins.
+                                .desired_width(JUMP_BOX_WIDTH + Spacing::Md.px() * 2.0)
                                 .font(theme::small())
-                                .vertical_align(Align::Center)
+                                .align(egui::Align2::LEFT_CENTER)
                                 // As tall as the bar's other controls, with the
                                 // padding every other text box has.
-                                .min_size(egui::vec2(JUMP_BOX_WIDTH, STATUS_CONTROL_HEIGHT))
+                                .min_size(egui::vec2(
+                                    JUMP_BOX_WIDTH + Spacing::Md.px() * 2.0,
+                                    STATUS_CONTROL_HEIGHT,
+                                ))
                                 .margin(Spacing::Md.symmetric(Spacing::None))
-                                .hint_text("Go to row"),
+                                .hint_text(egui::RichText::new("Go to row").font(theme::small())),
                         );
                         if response.lost_focus()
                             && ui.input(|input| input.key_pressed(egui::Key::Enter))

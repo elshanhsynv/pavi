@@ -979,7 +979,7 @@ pub fn set_theme(ctx: &egui::Context, light: bool, accent: Accent, preset: Prese
 }
 
 fn style(ctx: &egui::Context, light: bool, palette: &Palette) -> egui::Style {
-    let mut style = (*ctx.style()).clone();
+    let mut style = (*ctx.global_style()).clone();
     let mut visuals = if light {
         egui::Visuals::light()
     } else {
@@ -989,7 +989,7 @@ fn style(ctx: &egui::Context, light: bool, palette: &Palette) -> egui::Style {
     visuals.window_fill = palette.panel;
     visuals.extreme_bg_color = palette.background;
     visuals.faint_bg_color = palette.stripe;
-    visuals.code_bg_color = palette.header;
+    visuals.code.bg_color = palette.header;
     visuals.error_fg_color = palette.error;
     visuals.hyperlink_color = palette.accent;
     visuals.window_stroke = Stroke::new(1.0_f32, palette.border);
@@ -1364,11 +1364,12 @@ mod tests {
         // Whatever this machine has (or the built-in fonts) must draw both families.
         let ctx = egui::Context::default();
         apply(&ctx);
-        let _ = ctx.run(egui::RawInput::default(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 ui.label("Regular text");
                 ui.label(egui::RichText::new("Semibold").font(strong(13.0)));
             });
-        });
+        })
+        .drop_without_applying_deltas();
     }
 }

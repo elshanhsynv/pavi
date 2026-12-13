@@ -13,7 +13,7 @@ PAVI opens local Parquet files, or a folder of them as one table (ADR 0006), eac
 | Area | What's used | Where |
 |---|---|---|
 | Language | Rust **edition 2024** in every crate. The toolchain is pinned to **1.99.1** with rustfmt and clippy in `rust-toolchain.toml`, used locally and by CI. No `rust-version`/MSRV is declared; the code uses let-chains, which need Rust ≥ 1.88. | `rust-toolchain.toml`, `crates/*/Cargo.toml` |
-| GUI | `eframe 0.31.1` with default features plus `wgpu`: the **wgpu** renderer (OpenGL first on Windows, Vulkan or Metal elsewhere; ADRs 0033 and 0034), with **glow** (OpenGL) as the fallback; winit, accesskit. `wgpu 24` directly, only to add its `dx12` and `metal` backends. **No `persistence` feature.** `egui_extras 0.31` (`TableBuilder`) for the grid. No `egui_plot` — charts are hand-painted. | `Cargo.toml`, `crates/app/Cargo.toml` |
+| GUI | `eframe 0.38` with default features (which include `wgpu`) plus `glow`: the **wgpu** renderer (OpenGL first on Windows, Vulkan or Metal elsewhere; ADRs 0033 and 0034), with **glow** (OpenGL) as the fallback; winit, accesskit. wgpu 30 comes through eframe with all its backends (`eframe::wgpu`); the app has no direct wgpu dependency. **No `persistence` feature.** `egui_extras 0.38` (`TableBuilder`) for the grid, with no cell margin so rows are exactly 24 px. No `egui_plot` — charts are hand-painted. | `Cargo.toml`, `crates/app/Cargo.toml` |
 | Dialogs | `rfd 0.15` synchronous `FileDialog` (open/save) | `app.rs:444`, `app.rs:855`, `ui/toolbar.rs:115` |
 | Clipboard | egui's `ctx.copy_text` (no extra crate) | `app.rs:1745`, `ui/inspector.rs:66,127` |
 | Parquet/Arrow | `parquet 60` (feature `arrow`), `arrow-array/-schema/-select/-ord 60`, `arrow-cast 60` (value display rules), `calamine` and `rust_xlsxwriter` (reading workbooks, writing `.xlsx`, ADR 0021), `arrow-csv`/`arrow-json`/`arrow-ipc 60` (opening CSV, JSON and Arrow files, Arrow export; ADR 0007), `arrow-array`'s `chrono-tz` feature (named time zones). **No** polars/datafusion/duckdb. | workspace `Cargo.toml` |
@@ -153,7 +153,7 @@ None. No crate defines `[features]`, there are no optional dependencies, no `bui
 |---|---|---|
 | `main()` (GUI) | Takes optional path from `argv[1]`; window 1448×900 (min 900×600), **`with_decorations(false)`** (custom title bar), centered; `run_native("PAVI", …)` | `crates/app/src/main.rs:12-27` |
 | `PaviApp::new` / `new_with_store` | Starts `Runtime` (worker count = CPU count, queue 32), loads session, reopens `argv[1]` or last file | `app.rs:335-396` |
-| `eframe::App for PaviApp` | `update()` = poll everything then draw; `save()` = `persist_session()` but **never called** (eframe `persistence` feature off) | `app.rs:1775-1831` |
+| `eframe::App for PaviApp` | `ui()` = poll everything then draw: eframe hands over the root `Ui`, and the panels (top bar, tab strip, status bar, Inspector, central panel) are added to it; windows and popups still take the `Context`. `save()` = `persist_session()` but **never called** (eframe `persistence` feature off) | `app.rs:1775-1831` |
 | `main()` / `run()` (CLI) | `Args::parse` → open → check columns, filter and sort → count, schema/stats rows (`write_facts`), or rows through `Rows::for_each` (window, filtered or sorted reads) to a `BatchWriter` or the table | `crates/cli/src/main.rs` |
 
 ### UI layer

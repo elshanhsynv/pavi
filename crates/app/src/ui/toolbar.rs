@@ -32,12 +32,13 @@ pub(in crate::app) enum ViewPage {
 impl PaviApp {
     /// The one bar above the data: file, workspace, filter, then the View, Analyze
     /// and Export menus, the Inspector toggle, the main menu and the window controls.
-    pub(in crate::app) fn show_top_bar(&mut self, ctx: &egui::Context) {
+    pub(in crate::app) fn show_top_bar(&mut self, ui: &mut egui::Ui) {
+        let ctx = &ui.ctx().clone();
         let available = self.toolbar_availability();
-        let compact = ctx.screen_rect().width() < COMPACT_BAR_WIDTH;
+        let compact = ctx.content_rect().width() < COMPACT_BAR_WIDTH;
         let label = |text: &'static str| if compact { "" } else { text };
-        egui::TopBottomPanel::top("top_bar")
-            .exact_height(theme::BAR_HEIGHT)
+        egui::Panel::top("top_bar")
+            .exact_size(theme::BAR_HEIGHT)
             .frame(
                 egui::Frame::new()
                     .fill(theme::panel())
@@ -46,11 +47,11 @@ impl PaviApp {
                         ..egui::Margin::ZERO
                     }),
             )
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 // The bar itself moves the window; controls drawn after it sit on top.
                 let drag = ui.interact(
                     ui.max_rect(),
-                    ui.id().with("window_drag"),
+                    ui.scope_id().with("window_drag"),
                     egui::Sense::click_and_drag(),
                 );
                 if drag.drag_started() {
@@ -124,17 +125,17 @@ impl PaviApp {
                     });
                 });
             });
-        self.show_tab_strip(ctx);
+        self.show_tab_strip(ui);
         if let Some(notice) = self.notice.clone() {
             let mut dismiss = false;
             let mut open_logs = false;
-            egui::TopBottomPanel::top("notice")
+            egui::Panel::top("notice")
                 .frame(
                     egui::Frame::new()
                         .fill(theme::panel())
                         .inner_margin(Spacing::Lg.symmetric(Spacing::Sm)),
                 )
-                .show(ctx, |ui| {
+                .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         widgets::error(ui, &notice);
                         ui.add_space(Spacing::Md.px());
@@ -151,13 +152,13 @@ impl PaviApp {
         }
         if let Some(changed) = self.file_watch.changed.clone() {
             let mut reload = false;
-            egui::TopBottomPanel::top("file_changed")
+            egui::Panel::top("file_changed")
                 .frame(
                     egui::Frame::new()
                         .fill(theme::panel())
                         .inner_margin(Spacing::Lg.symmetric(Spacing::Sm)),
                 )
-                .show(ctx, |ui| {
+                .show(ui, |ui| {
                     // The button comes first: a long path is cut at the right
                     // edge, never the button.
                     ui.horizontal(|ui| {
@@ -178,13 +179,13 @@ impl PaviApp {
             }
         }
         if let Some(error) = &self.filter_error {
-            egui::TopBottomPanel::top("filter_error")
+            egui::Panel::top("filter_error")
                 .frame(
                     egui::Frame::new()
                         .fill(theme::panel())
                         .inner_margin(Spacing::Lg.symmetric(Spacing::Sm)),
                 )
-                .show(ctx, |ui| {
+                .show(ui, |ui| {
                     widgets::error(ui, error);
                 });
         }
@@ -311,11 +312,12 @@ impl PaviApp {
             .as_ref()
             .is_some_and(|filtered| filtered.kind == QueryKind::Filter);
         let clearable = filtering || !self.filter_input.is_empty();
-        // The text edit reports its inner rect; the margins hold the icon and clear button.
+        // The margins hold the icon and the clear button; the width and the
+        // rect egui reports include them.
         const LEFT: i8 = 28;
         const RIGHT: i8 = 26;
-        let width = ui.available_width().clamp(120.0, 620.0) - f32::from(LEFT + RIGHT);
-        let id = egui::Id::new("filter_search");
+        let width = ui.available_width().clamp(120.0, 620.0);
+        let id = egui::Id::unique("filter_search");
         // Column names for the word being typed (ADR 0027); Tab takes the first.
         let names = self
             .dataset
@@ -344,7 +346,7 @@ impl PaviApp {
                 .lock_focus(!suggestions.is_empty())
                 .desired_width(width)
                 .min_size(egui::vec2(width, theme::HEADER_CONTROL_HEIGHT))
-                .vertical_align(Align::Center)
+                .align(egui::Align2::LEFT_CENTER)
                 .margin(egui::Margin {
                     left: LEFT,
                     right: RIGHT,
@@ -353,10 +355,7 @@ impl PaviApp {
                 })
                 .hint_text("Filter rows, e.g. amount > 100"),
         );
-        let rect = egui::Rect::from_min_max(
-            response.rect.min - egui::vec2(f32::from(LEFT), 0.0),
-            response.rect.max + egui::vec2(f32::from(RIGHT), 0.0),
-        );
+        let rect = response.rect;
         self.filter_suggestions_hovered = false;
         if completed.is_none() && !suggestions.is_empty() {
             let area = egui::Area::new(id.with("suggestions"))
@@ -418,7 +417,11 @@ impl PaviApp {
                 egui::vec2(20.0, 20.0),
             );
             let clear_response = ui
-                .interact(clear, ui.id().with("clear_filter"), egui::Sense::click())
+                .interact(
+                    clear,
+                    ui.scope_id().with("clear_filter"),
+                    egui::Sense::click(),
+                )
                 .on_hover_text("Clear filter");
             if clear_response.hovered() {
                 ui.painter()
@@ -457,7 +460,7 @@ impl PaviApp {
             || "Sort, columns, undo and saved views".to_owned(),
             |sorted| format!("Sorted by {sorted}"),
         );
-        let page_id = egui::Id::new(VIEW_MENU_PAGE);
+        let page_id = egui::Id::unique(VIEW_MENU_PAGE);
         let mut page = ui
             .data(|data| data.get_temp::<ViewPage>(page_id))
             .unwrap_or_default();
@@ -494,8 +497,8 @@ impl PaviApp {
 
     /// Opens the View menu at `page`: a chip's click.
     pub(in crate::app) fn open_view_menu(&mut self, ctx: &egui::Context, page: ViewPage) {
-        ctx.data_mut(|data| data.insert_temp(egui::Id::new(VIEW_MENU_PAGE), page));
-        ctx.memory_mut(|memory| memory.open_popup(egui::Id::new(("menu", "view"))));
+        ctx.data_mut(|data| data.insert_temp(egui::Id::unique(VIEW_MENU_PAGE), page));
+        egui::Popup::open_id(ctx, egui::Id::unique(("menu", "view")));
     }
 
     fn sort_page(&mut self, ui: &mut egui::Ui) {
@@ -947,10 +950,10 @@ pub(in crate::app) fn window_edge(ctx: &egui::Context) {
     }
     ctx.layer_painter(egui::LayerId::new(
         egui::Order::Foreground,
-        egui::Id::new("window_edge"),
+        egui::Id::unique("window_edge"),
     ))
     .rect_stroke(
-        ctx.screen_rect(),
+        ctx.content_rect(),
         0.0,
         egui::Stroke::new(1.0_f32, theme::window_edge()),
         egui::StrokeKind::Inside,
@@ -972,7 +975,7 @@ pub(in crate::app) fn window_resize_handles(ctx: &egui::Context) {
     if maximized || fullscreen {
         return;
     }
-    let screen = ctx.screen_rect();
+    let screen = ctx.content_rect();
     let edge = theme::RESIZE_BORDER;
     let corner = edge * 3.0;
     let (left, right, top, bottom) = (screen.left(), screen.right(), screen.top(), screen.bottom());
@@ -1022,20 +1025,23 @@ pub(in crate::app) fn window_resize_handles(ctx: &egui::Context) {
         ),
     ];
     for (direction, cursor, rect) in handles {
-        egui::Area::new(egui::Id::new(("window_resize", format!("{direction:?}"))))
-            .order(egui::Order::Foreground)
-            .fixed_pos(rect.min)
-            .movable(false)
-            .constrain(false)
-            .show(ctx, |ui| {
-                let (_, response) = ui.allocate_exact_size(rect.size(), egui::Sense::drag());
-                if response.hovered() || response.dragged() {
-                    ctx.set_cursor_icon(cursor);
-                }
-                if response.drag_started() {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(direction));
-                }
-            });
+        egui::Area::new(egui::Id::unique((
+            "window_resize",
+            format!("{direction:?}"),
+        )))
+        .order(egui::Order::Foreground)
+        .fixed_pos(rect.min)
+        .movable(false)
+        .constrain(false)
+        .show(ctx, |ui| {
+            let (_, response) = ui.allocate_exact_size(rect.size(), egui::Sense::drag());
+            if response.hovered() || response.dragged() {
+                ctx.set_cursor_icon(cursor);
+            }
+            if response.drag_started() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(direction));
+            }
+        });
     }
 }
 

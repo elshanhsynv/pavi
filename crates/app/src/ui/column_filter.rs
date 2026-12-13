@@ -183,7 +183,7 @@ impl PaviApp {
         let mut clear = false;
         let title = format!("Filter {}", dialog.column);
         widgets::dialog(ctx, title, &mut open)
-            .id(egui::Id::new("column_filter"))
+            .id(egui::Id::unique("column_filter"))
             .default_width(theme::DIALOG_WIDTH)
             .show(ctx, |ui| {
                 ui.set_width(theme::DIALOG_WIDTH);

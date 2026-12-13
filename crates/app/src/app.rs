@@ -12,6 +12,7 @@ use std::{
 };
 
 use eframe::egui::{self, Align, Layout, RichText};
+use eframe::wgpu;
 use egui_extras::{Column, TableBuilder};
 use parquet_reader::{
     Comparison, FilterExpr, FilterOp, MAX_SORT_KEYS, NullOrder, ParquetSource, Projection,
@@ -699,7 +700,7 @@ impl PaviApp {
             return;
         }
         // Undo and redo of the grid's view; a text box keeps its own.
-        if self.dataset.is_some() && !ctx.wants_keyboard_input() {
+        if self.dataset.is_some() && !ctx.egui_wants_keyboard_input() {
             if find_key(
                 egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
                 egui::Key::Z,
@@ -775,7 +776,7 @@ impl PaviApp {
             && find_key(egui::Modifiers::COMMAND, egui::Key::F)
         {
             self.workspace = Workspace::Grid;
-            ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("filter_search")));
+            ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("filter_search")));
         }
         if self.dataset.is_some() && find_key(egui::Modifiers::COMMAND, egui::Key::G) {
             // Rows are in the grid: the Chart view has none to go to.
@@ -799,7 +800,7 @@ impl PaviApp {
                 .raw
                 .dropped_files
                 .iter()
-                .filter_map(|file| file.path.clone())
+                .map(|file| file.path().to_path_buf())
                 .take(tabs::MAX_TABS)
                 .collect::<Vec<_>>()
         });
@@ -3331,7 +3332,8 @@ impl eframe::App for PaviApp {
         self.persist_session();
     }
 
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = &ui.ctx().clone();
         self.apply_theme_choice(ctx);
         self.apply_zoom(ctx);
         self.pages.begin_frame();
@@ -3340,7 +3342,7 @@ impl eframe::App for PaviApp {
         self.poll_open();
         if ctx.input(|input| {
             input.pointer.is_moving()
-                || input.raw_scroll_delta != egui::Vec2::ZERO
+                || input.smooth_scroll_delta != egui::Vec2::ZERO
                 || input.events.iter().any(|event| {
                     matches!(
                         event,
@@ -3366,7 +3368,7 @@ impl eframe::App for PaviApp {
         self.poll_export();
         self.poll_find();
         let next_check = self.poll_file_watch(Instant::now());
-        self.show_top_bar(ctx);
+        self.show_top_bar(ui);
         ui::toolbar::window_resize_handles(ctx);
         ui::toolbar::window_edge(ctx);
         self.show_column_filter_window(ctx);
@@ -3382,7 +3384,7 @@ impl eframe::App for PaviApp {
             .selection_totals()
             .and_then(|totals| Some((totals.short_text()?, totals.long_text()?)));
         let jump = ui::status::show(
-            ctx,
+            ui,
             ui::status::StatusBar {
                 status: &self.status,
                 activity: self.active_task_label(),
@@ -3421,10 +3423,10 @@ impl eframe::App for PaviApp {
         if jump {
             self.jump_to_input();
         }
-        self.show_inspector_panel(ctx);
+        self.show_inspector_panel(ui);
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(ui::theme::background()))
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 // Each tab keeps its own scroll positions.
                 ui.push_id(("tab", self.tab_id), |ui| match self.workspace {
                     Workspace::Grid => self.show_grid(ui),

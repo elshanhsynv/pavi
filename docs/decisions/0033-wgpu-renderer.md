@@ -24,7 +24,7 @@ These figures are with the settings below. eframe's own defaults cost far more: 
 - **OpenGL through glow when none can start** (old drivers, some virtual machines and remote desktops). eframe keeps its event loop, so each try opens its window in the same process. A failed try is logged once.
 - **The integrated GPU** (`PowerPreference::LowPower`). eframe asks for the fast one, which wakes a laptop's discrete GPU for a 2D grid. `WGPU_POWER_PREF=high` still chooses it.
 - **Small GPU memory blocks** (`MemoryHints::MemoryUsage`). An integrated GPU's memory is the computer's, and the default blocks took about 150 MB more.
-- **`wgpu` as a direct dependency** of the app, at eframe's version, with only the `dx12` and `metal` features. egui-wgpu leaves both out, so macOS would have no backend and Windows only Vulkan. DirectX 12 adds three small crates (`gpu-allocator`, `presser`, `range-alloc`; MIT or Apache-2.0). Everything else was already in the lock file through eframe.
+- **`wgpu` as a direct dependency** of the app, at eframe's version, with only the `dx12` and `metal` features. egui-wgpu leaves both out, so macOS would have no backend and Windows only Vulkan. DirectX 12 adds three small crates (`gpu-allocator`, `presser`, `range-alloc`; MIT or Apache-2.0). Everything else was already in the lock file through eframe. (Later: eframe 0.38's wgpu 30 comes with all its backends, `dx12` and `metal` included, so the app uses `eframe::wgpu` and no longer depends on wgpu directly.)
 - **The log keeps only wgpu's errors.** Its drivers warn on every start: present modes they don't know, optional features missing.
 
 ## Consequences

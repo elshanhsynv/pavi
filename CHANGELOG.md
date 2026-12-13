@@ -13,6 +13,7 @@ matches the tag as the GitHub Release notes, so write entries for users.
 - Four styles in Preferences: GNOME, Sepia (warm paper), Ocean (cool blue-greys) and High contrast, each in dark and light, with any accent.
 
 ### Changed
+- PAVI's window is drawn with egui 0.38 (was 0.31). Tables, menus and dialogs look and work as before. On a trackpad or touch screen, egui now lets lists and dialogs coast after a flick and spring back at their ends; the data grid stops at its ends as before. The update drops an older XML parser with two security advisories, which only Linux's accessibility support used.
 - GROUP BY and other aggregates read large files on all processor cores: about 4–5× faster on a billion rows (61 s to 13 s), and 2–3× on a few million. This speeds up SQL queries, Summarize, "Whole file" charts and the column Filter… value list. Groups keep their order. Floating-point sums and averages can differ in their last digits. MEDIAN and the quantiles still use one core.
 - A selection of several cells or rows is outlined once around its edge instead of around every cell.
 - The status bar no longer repeats the row groups and compression shown in the Inspector, and leaves out the selection and Go to row in the Chart view. The Go to row box has the same height and padding as other text boxes.

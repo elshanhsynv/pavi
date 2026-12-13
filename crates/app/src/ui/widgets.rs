@@ -88,7 +88,7 @@ pub const BUSY_REPAINT: std::time::Duration = std::time::Duration::from_millis(3
 pub fn spinner(ui: &mut egui::Ui, size: Option<f32>) -> Response {
     let size = size.unwrap_or_else(|| ui.style().spacing.interact_size.y);
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
-    response.widget_info(|| egui::WidgetInfo::new(egui::WidgetType::ProgressIndicator));
+    response.widget_info(|| egui::WidgetInfo::new(egui::Role::ProgressIndicator));
     if ui.is_rect_visible(rect) {
         ui.ctx().request_repaint_after(BUSY_REPAINT);
         let radius = rect.height() / 2.0 - 2.0;
@@ -330,7 +330,7 @@ pub fn elided(
 ) -> Arc<egui::Galley> {
     let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
     job.wrap = egui::text::TextWrapping::truncate_at_width(max_width.max(0.0));
-    ui.fonts(|fonts| fonts.layout_job(job))
+    ui.painter().layout_job(job)
 }
 
 /// Height of a tool button or segmented switch here: the usual
@@ -373,7 +373,7 @@ fn tool(
     }
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
     response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), selected, label)
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, label)
     });
     let hovered = response.hovered();
     let fill = if selected {
@@ -438,22 +438,9 @@ pub fn menu(
     width: f32,
     body: impl FnOnce(&mut egui::Ui),
 ) -> Response {
-    let id = egui::Id::new(("menu", id_salt));
+    let id = egui::Id::unique(("menu", id_salt));
     let response = tool(ui, glyph, label, selected, true);
-    if response.clicked() {
-        ui.memory_mut(|memory| memory.toggle_popup(id));
-    }
-    egui::popup_below_widget(
-        ui,
-        id,
-        &response,
-        egui::PopupCloseBehavior::CloseOnClickOutside,
-        |ui| {
-            ui.set_width(width);
-            ui.spacing_mut().item_spacing = Spacing::Sm.vec(Spacing::Xs);
-            body(ui);
-        },
-    );
+    menu_popup(&response, id, width, body);
     response
 }
 
@@ -466,24 +453,24 @@ pub fn icon_menu(
     width: f32,
     body: impl FnOnce(&mut egui::Ui),
 ) -> Response {
-    let id = egui::Id::new(("menu", id_salt));
-    let open = ui.memory(|memory| memory.is_popup_open(id));
+    let id = egui::Id::unique(("menu", id_salt));
+    let open = egui::Popup::is_id_open(ui.ctx(), id);
     let response = tool(ui, Some(glyph), "", open, false);
-    if response.clicked() {
-        ui.memory_mut(|memory| memory.toggle_popup(id));
-    }
-    egui::popup_below_widget(
-        ui,
-        id,
-        &response,
-        egui::PopupCloseBehavior::CloseOnClickOutside,
-        |ui| {
+    menu_popup(&response, id, width, body);
+    response
+}
+
+/// The popup under a header-bar menu button, opened and closed by its clicks.
+fn menu_popup(response: &Response, id: egui::Id, width: f32, body: impl FnOnce(&mut egui::Ui)) {
+    egui::Popup::from_response(response)
+        .id(id)
+        .open_memory(response.clicked().then_some(egui::SetOpenCommand::Toggle))
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
             ui.set_width(width);
             ui.spacing_mut().item_spacing = Spacing::Sm.vec(Spacing::Xs);
             body(ui);
-        },
-    );
-    response
+        });
 }
 
 /// Characters of a chip's text; the tooltip has the rest.
@@ -565,11 +552,11 @@ pub fn dialog<'open>(
         .collapsible(false)
         .resizable(false)
         .pivot(egui::Align2::CENTER_CENTER)
-        .default_pos(ctx.screen_rect().center())
+        .default_pos(ctx.content_rect().center())
 }
 
 pub fn close_menu(ui: &egui::Ui) {
-    ui.memory_mut(|memory| memory.close_popup());
+    egui::Popup::close_all(ui.ctx());
 }
 
 /// A full-width row inside a menu, with an optional right-aligned hint
@@ -579,9 +566,7 @@ pub fn menu_item(ui: &mut egui::Ui, label: &str, hint: &str) -> Response {
         egui::vec2(ui.available_width(), theme::CONTROL_HEIGHT),
         egui::Sense::click(),
     );
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
-    });
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
     if response.hovered() {
         ui.painter()
             .rect_filled(rect, theme::RADIUS, theme::hover());
@@ -709,7 +694,7 @@ pub fn segmented<T: Copy + PartialEq>(
             },
         );
         response.widget_info(|| {
-            egui::WidgetInfo::selected(egui::WidgetType::RadioButton, *enabled, selected, *label)
+            egui::WidgetInfo::selected(egui::Role::RadioButton, *enabled, selected, *label)
         });
         if selected {
             ui.painter().rect_filled(
@@ -751,7 +736,7 @@ pub fn window_button(ui: &mut egui::Ui, glyph: Icon, label: &str, danger: bool) 
         egui::vec2(theme::WINDOW_BUTTON_WIDTH, theme::BAR_HEIGHT),
         egui::Sense::click(),
     );
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     let hovered = response.hovered();
     // GNOME's round window buttons; close turns red under the pointer.
     let (fill, ink) = match (hovered, danger) {
@@ -769,12 +754,7 @@ pub fn window_button(ui: &mut egui::Ui, glyph: Icon, label: &str, danger: bool) 
 pub fn accent_swatch(ui: &mut egui::Ui, color: Color32, chosen: bool, label: &str) -> Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(SWATCH_SIZE), egui::Sense::click());
     response.widget_info(|| {
-        egui::WidgetInfo::selected(
-            egui::WidgetType::RadioButton,
-            ui.is_enabled(),
-            chosen,
-            label,
-        )
+        egui::WidgetInfo::selected(egui::Role::RadioButton, ui.is_enabled(), chosen, label)
     });
     let painter = ui.painter();
     painter.circle_filled(rect.center(), SWATCH_RADIUS, color);
@@ -810,9 +790,7 @@ pub fn primary_button(ui: &mut egui::Ui, glyph: Option<Icon>, label: &str) -> Re
         ),
         egui::Sense::click(),
     );
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
-    });
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
     ui.painter().rect_filled(
         rect,
         theme::RADIUS,
@@ -855,7 +833,7 @@ pub fn section(
         egui::Sense::click(),
     );
     response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::CollapsingHeader, ui.is_enabled(), title)
+        egui::WidgetInfo::labeled(egui::Role::DisclosureTriangle, ui.is_enabled(), title)
     });
     chevron(
         ui,
@@ -947,9 +925,7 @@ pub fn switch(ui: &mut egui::Ui, on: &mut bool, label: &str) -> Response {
         *on = !*on;
         response.mark_changed();
     }
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, enabled, *on, label)
-    });
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, enabled, *on, label));
     let track = egui::Rect::from_min_size(
         egui::pos2(rect.left(), rect.center().y - SWITCH_SIZE.y / 2.0),
         SWITCH_SIZE,
