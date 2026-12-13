@@ -108,7 +108,7 @@ sub-frame operations aren't held to timer noise. A change that breaks a target n
 | CLI open + 1,000-row preview (includes process start) | PowerShell `Measure-Command` (re-measured 2026-12-05). Timing from Git Bash adds ~50–60 ms of its own process spawn (`whoami.exe` takes ~70 ms there) | 30 ms | 24 ms | 48 ms | < 400 ms |
 | Full scan: filter matching nothing on a text column | `pavi-cli --filter "category contains zzz"` | — | 318 ms | — | < 800 ms (≥ 6M rows/s) |
 | Lookup in a column sorted within row groups (page index, ADR 0014) | `pavi-cli --filter "user_id == 123" --count` | — | — | 394 ms (2,126 ms before ADR 0016, 15,354 ms before ADR 0014) | < 3,200 ms |
-| Frame time while scrolling (UI thread: layout + tessellation, p95) | `cargo test --release -p pavi -- --ignored --nocapture frame_time` on a generated 1M-row, 12-column file, 20 rows a frame (the grid's work doesn't grow with the file): 4.8 ms | — | — | — | < 16 ms (60 fps) |
+| Frame time while scrolling (UI thread: layout + tessellation, p95) | `cargo test --release -p pavi -- --ignored --nocapture frame_time` on a generated 1M-row, 12-column file, 20 rows a frame (the grid's work doesn't grow with the file): 6.7 ms with egui 0.38 (p50 5.2 ms), against 5.6 ms (p50 4.4 ms) with egui 0.31 measured back to back on 2026-12-13 | — | — | — | < 16 ms (60 fps) |
 | Cancel a running scan (cancel to return, all columns) | bench `cancel_scan_ms` | 0.7 ms | 0.4 ms | — | < 50 ms |
 
 Whole-file jobs, measured the same day (no targets yet; `pavi_bench` doesn't finish these on
