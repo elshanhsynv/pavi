@@ -101,6 +101,9 @@ fn profile_table(ui: &mut egui::Ui, profiles: &[ColumnProfile]) {
     let muted = |text: String| RichText::new(text).color(theme::muted());
     egui_extras::TableBuilder::new(ui)
         .striped(true)
+        // Half the usual item spacing on each side of a cell, as before
+        // tables had a margin of their own.
+        .cell_margin(Spacing::Xs.symmetric(Spacing::Xs))
         .resizable(true)
         .cell_layout(Layout::left_to_right(Align::Center))
         .column(Column::initial(150.0).at_least(80.0))

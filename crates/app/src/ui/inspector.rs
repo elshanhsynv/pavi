@@ -17,16 +17,16 @@ const ROW_SECTION_HEIGHT: f32 = 240.0;
 const FIELD_NAME_MIN_WIDTH: f32 = 90.0;
 
 impl PaviApp {
-    pub(in crate::app) fn show_inspector_panel(&mut self, ctx: &egui::Context) {
+    pub(in crate::app) fn show_inspector_panel(&mut self, ui: &mut egui::Ui) {
         if !self.show_inspector {
             return;
         }
-        egui::SidePanel::right("inspector")
-            .default_width(INSPECTOR_WIDTH)
-            .width_range(INSPECTOR_WIDTHS)
+        egui::Panel::right("inspector")
+            .default_size(INSPECTOR_WIDTH)
+            .size_range(INSPECTOR_WIDTHS)
             .resizable(true)
             .frame(egui::Frame::new().fill(theme::panel()))
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 ui.spacing_mut().item_spacing = Spacing::None.vec(Spacing::None);
                 egui::ScrollArea::vertical()
                     .id_salt("inspector_scroll")
@@ -504,7 +504,7 @@ fn field_row(ui: &mut egui::Ui, name: &str, value: &str, selected: bool) -> egui
         egui::Sense::click(),
     );
     response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), selected, name)
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, name)
     });
     if selected {
         ui.painter()

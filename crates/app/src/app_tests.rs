@@ -12,6 +12,38 @@ use pavi_query::QueryExecution;
 
 use super::*;
 
+// Headless frames: egui wants every frame's texture updates applied, and
+// there is no GPU here to take them, so they are cleared.
+
+/// One frame given the root `Ui`, as the app's `ui` is.
+fn run_ui(
+    ctx: &egui::Context,
+    input: egui::RawInput,
+    run: impl FnMut(&mut egui::Ui),
+) -> egui::FullOutput {
+    let mut output = ctx.run_ui(input, run);
+    output.textures_delta.clear();
+    output
+}
+
+/// One frame given only the `Context`, for code that needs no `Ui`.
+fn run_pass(
+    ctx: &egui::Context,
+    input: egui::RawInput,
+    run: impl FnMut(&egui::Context),
+) -> egui::FullOutput {
+    let mut output = ctx.run_pass(input, run);
+    output.textures_delta.clear();
+    output
+}
+
+/// Ends a frame begun with `Context::begin_pass`.
+fn end_pass(ctx: &egui::Context) -> egui::FullOutput {
+    let mut output = ctx.end_pass();
+    output.textures_delta.clear();
+    output
+}
+
 #[test]
 fn desktop_layout_keeps_grid_selection_jump_and_workspace_actions_connected() {
     let (_directory, source, path) = source(80);
@@ -21,10 +53,11 @@ fn desktop_layout_keeps_grid_selection_jump_and_workspace_actions_connected() {
     let ctx = egui::Context::default();
     ui::theme::apply(&ctx);
     // Jumps must land at once: a click during a scroll animation hits another row.
-    ctx.style_mut(|style| style.scroll_animation = egui::style::ScrollAnimation::none());
+    ctx.global_style_mut(|style| style.scroll_animation = egui::style::ScrollAnimation::none());
 
     let render = |app: &mut PaviApp, width: f32, events: Vec<egui::Event>| {
-        ctx.run(
+        run_ui(
+            &ctx,
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
@@ -33,10 +66,10 @@ fn desktop_layout_keeps_grid_selection_jump_and_workspace_actions_connected() {
                 events,
                 ..Default::default()
             },
-            |ctx| {
-                app.show_top_bar(ctx);
-                app.show_inspector_panel(ctx);
-                egui::CentralPanel::default().show(ctx, |ui| {
+            |ui| {
+                app.show_top_bar(ui);
+                app.show_inspector_panel(ui);
+                egui::CentralPanel::default().show(ui, |ui| {
                     assert!(
                         ui.available_width() >= width - 310.0,
                         "Inspector must not grow into the grid"
@@ -54,7 +87,7 @@ fn desktop_layout_keeps_grid_selection_jump_and_workspace_actions_connected() {
                 if let egui::Shape::Text(text) = &shape.shape {
                     (text.galley.job.text == label
                         && (!["alpha", "id"].contains(&label)
-                            || text.pos.x < ctx.screen_rect().width() - 280.0))
+                            || text.pos.x < ctx.content_rect().width() - 280.0))
                         .then(|| text.pos + text.galley.size() / 2.0)
                 } else {
                     None
@@ -308,24 +341,26 @@ fn poll_profile_until_done(app: &mut PaviApp) {
 fn send_command_key(app: &mut PaviApp, key: egui::Key) {
     let context = egui::Context::default();
     context.begin_pass(egui::RawInput {
-        modifiers: egui::Modifiers {
-            command: true,
-            ..Default::default()
-        },
-        events: vec![egui::Event::Key {
-            key,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: egui::Modifiers {
+        events: vec![
+            egui::Event::ModifiersChanged(egui::Modifiers {
                 command: true,
                 ..Default::default()
+            }),
+            egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers {
+                    command: true,
+                    ..Default::default()
+                },
             },
-        }],
+        ],
         ..Default::default()
     });
     app.handle_global_shortcuts(&context);
-    let _ = context.end_pass();
+    let _ = end_pass(&context);
 }
 
 fn filtered_ids(app: &PaviApp) -> Vec<String> {
@@ -450,14 +485,16 @@ fn send_grid_key(app: &mut PaviApp, key: egui::Key, shift: bool) {
     };
     let context = egui::Context::default();
     context.begin_pass(egui::RawInput {
-        modifiers,
-        events: vec![egui::Event::Key {
-            key,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers,
-        }],
+        events: vec![
+            egui::Event::ModifiersChanged(modifiers),
+            egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            },
+        ],
         ..Default::default()
     });
     let first_result = app
@@ -465,7 +502,7 @@ fn send_grid_key(app: &mut PaviApp, key: egui::Key, shift: bool) {
         .as_ref()
         .map_or(0, |filtered| filtered.first_result);
     app.handle_grid_keyboard(&context, first_result);
-    let _ = context.end_pass();
+    let _ = end_pass(&context);
 }
 
 #[test]
@@ -615,12 +652,12 @@ fn reaches_every_row_of_a_billion_row_grid() {
     app.grid.ready(ROWS, app.column_layout.visible().len());
     let ctx = egui::Context::default();
     ui::theme::apply(&ctx);
-    ctx.style_mut(|style| style.scroll_animation = egui::style::ScrollAnimation::none());
+    ctx.global_style_mut(|style| style.scroll_animation = egui::style::ScrollAnimation::none());
     let mut time = 0.0;
     let mut render = |app: &mut PaviApp, events: Vec<egui::Event>| {
         time += 0.1;
-        let _ = ctx.run(grid_frame(time, events), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| app.show_grid(ui));
+        let _ = run_ui(&ctx, grid_frame(time, events), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| app.show_grid(ui));
         });
     };
     for _ in 0..3 {
@@ -656,6 +693,8 @@ fn reaches_every_row_of_a_billion_row_grid() {
         egui::Event::MouseWheel {
             unit: egui::MouseWheelUnit::Point,
             delta: egui::vec2(0.0, -150_000.0 * ROW_HEIGHT),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
             modifiers: egui::Modifiers::NONE,
         },
     ];
@@ -706,12 +745,12 @@ fn the_last_row_is_wholly_in_view_after_end_arrows_and_the_scrollbar() {
     assert!(app.grid.is_windowed());
     let ctx = egui::Context::default();
     ui::theme::apply(&ctx);
-    ctx.style_mut(|style| style.scroll_animation = egui::style::ScrollAnimation::none());
+    ctx.global_style_mut(|style| style.scroll_animation = egui::style::ScrollAnimation::none());
     let mut time = 0.0;
     let mut render = |app: &mut PaviApp, events: Vec<egui::Event>| {
         time += 0.1;
-        let _ = ctx.run(grid_frame(time, events), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| app.show_grid(ui));
+        let _ = run_ui(&ctx, grid_frame(time, events), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| app.show_grid(ui));
         });
     };
     let key = |key: egui::Key, modifiers: egui::Modifiers| egui::Event::Key {
@@ -816,8 +855,8 @@ fn row_scrollbar_maps_clicks_to_rows_across_the_whole_file() {
     };
     let target = |events: Vec<egui::Event>| {
         let mut result = None;
-        let _ = ctx.run(grid_frame(0.0, events), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let _ = run_ui(&ctx, grid_frame(0.0, events), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 result = ui::grid::row_scrollbar(ui, bar, 1_000_000_000, 0, 30);
             });
         });
@@ -1106,8 +1145,8 @@ fn grid_columns_take_widths_from_the_layout_and_keep_dragged_ones() {
     let mut time = 0.0;
     let mut render = |app: &mut PaviApp, events: Vec<egui::Event>| {
         time += 0.1;
-        ctx.run(grid_frame(time, events), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| app.show_grid(ui));
+        run_ui(&ctx, grid_frame(time, events), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| app.show_grid(ui));
         })
     };
     for _ in 0..2 {
@@ -1464,18 +1503,20 @@ fn finds_text_in_loaded_rows_and_scrolls_to_it() {
         ..Default::default()
     };
     context.begin_pass(egui::RawInput {
-        modifiers,
-        events: vec![egui::Event::Key {
-            key: egui::Key::F,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers,
-        }],
+        events: vec![
+            egui::Event::ModifiersChanged(modifiers),
+            egui::Event::Key {
+                key: egui::Key::F,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            },
+        ],
         ..Default::default()
     });
     app.handle_global_shortcuts(&context);
-    let _ = context.end_pass();
+    let _ = end_pass(&context);
     assert!(app.find.open && app.find.focus);
 }
 
@@ -1518,7 +1559,7 @@ fn pins_columns_and_keeps_them_in_view_when_scrolled_sideways() {
     let mut app = make_app(source, path.clone());
     let ctx = egui::Context::default();
     ui::theme::apply(&ctx);
-    ctx.style_mut(|style| style.scroll_animation = egui::style::ScrollAnimation::none());
+    ctx.global_style_mut(|style| style.scroll_animation = egui::style::ScrollAnimation::none());
     app.request_page(0);
     poll_until_page_loaded(&mut app, 0);
 
@@ -1530,7 +1571,8 @@ fn pins_columns_and_keeps_them_in_view_when_scrolled_sideways() {
     // 300 px is narrower than the row numbers, a 110 px and a 300 px column.
     app.column_layout.set_width(1, 300.0);
     let render = |app: &mut PaviApp| {
-        ctx.run(
+        run_ui(
+            &ctx,
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
@@ -1538,10 +1580,10 @@ fn pins_columns_and_keeps_them_in_view_when_scrolled_sideways() {
                 )),
                 ..Default::default()
             },
-            |ctx| {
+            |ui| {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::new())
-                    .show(ctx, |ui| app.show_grid(ui));
+                    .show(ui, |ui| app.show_grid(ui));
             },
         )
     };
@@ -1579,7 +1621,8 @@ fn pins_columns_and_keeps_them_in_view_when_scrolled_sideways() {
     let ids_x = ids.into_iter().fold(f32::MIN, f32::max);
     let click = egui::pos2(ids_x + 4.0, 28.0 + 12.0);
     for pressed in [true, false] {
-        let _ = ctx.run(
+        let _ = run_ui(
+            &ctx,
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
@@ -1596,10 +1639,10 @@ fn pins_columns_and_keeps_them_in_view_when_scrolled_sideways() {
                 ],
                 ..Default::default()
             },
-            |ctx| {
+            |ui| {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::new())
-                    .show(ctx, |ui| app.show_grid(ui));
+                    .show(ui, |ui| app.show_grid(ui));
             },
         );
     }
@@ -1622,14 +1665,16 @@ fn ctrl_key(key: egui::Key, shift: bool) -> egui::RawInput {
         ..egui::Modifiers::COMMAND
     };
     egui::RawInput {
-        modifiers,
-        events: vec![egui::Event::Key {
-            key,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers,
-        }],
+        events: vec![
+            egui::Event::ModifiersChanged(modifiers),
+            egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            },
+        ],
         ..Default::default()
     }
 }
@@ -1643,22 +1688,22 @@ fn shortcuts_need_exactly_their_modifiers() {
     let ctx = egui::Context::default();
 
     // Ctrl+Shift+W is not Ctrl+W.
-    let _ = ctx.run(ctrl_key(egui::Key::W, true), |ctx| {
+    let _ = run_pass(&ctx, ctrl_key(egui::Key::W, true), |ctx| {
         app.handle_global_shortcuts(ctx)
     });
     assert_eq!(app.tab_count(), 2);
-    let _ = ctx.run(ctrl_key(egui::Key::W, false), |ctx| {
+    let _ = run_pass(&ctx, ctrl_key(egui::Key::W, false), |ctx| {
         app.handle_global_shortcuts(ctx)
     });
     assert_eq!(app.tab_count(), 1);
 
     // Nor is Ctrl+Shift+I Ctrl+I.
     let shown = app.show_inspector;
-    let _ = ctx.run(ctrl_key(egui::Key::I, true), |ctx| {
+    let _ = run_pass(&ctx, ctrl_key(egui::Key::I, true), |ctx| {
         app.handle_global_shortcuts(ctx)
     });
     assert_eq!(app.show_inspector, shown);
-    let _ = ctx.run(ctrl_key(egui::Key::I, false), |ctx| {
+    let _ = run_pass(&ctx, ctrl_key(egui::Key::I, false), |ctx| {
         app.handle_global_shortcuts(ctx)
     });
     assert_eq!(app.show_inspector, !shown);
@@ -1675,8 +1720,8 @@ fn page_down_moves_one_screen_of_rows() {
     let mut time = 0.0;
     let mut render = |app: &mut PaviApp, events: Vec<egui::Event>| {
         time += 0.1;
-        let _ = ctx.run(grid_frame(time, events), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| app.show_grid(ui));
+        let _ = run_ui(&ctx, grid_frame(time, events), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| app.show_grid(ui));
         });
     };
     render(&mut app, vec![]);
@@ -1716,8 +1761,8 @@ fn a_folder_that_failed_offers_another_folder() {
     let ctx = egui::Context::default();
     ui::theme::apply(&ctx);
     let texts = |app: &mut PaviApp| {
-        let output = ctx.run(grid_frame(0.0, vec![]), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| app.show_grid(ui));
+        let output = run_ui(&ctx, grid_frame(0.0, vec![]), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| app.show_grid(ui));
         });
         output
             .shapes
@@ -1760,7 +1805,8 @@ fn sql_editor_completes_column_names_with_the_keyboard() {
         modifiers: egui::Modifiers::NONE,
     };
     let frame = |app: &mut PaviApp, events: Vec<egui::Event>| {
-        let _ = ctx.run(
+        let _ = run_ui(
+            &ctx,
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
@@ -1769,8 +1815,8 @@ fn sql_editor_completes_column_names_with_the_keyboard() {
                 events,
                 ..Default::default()
             },
-            |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| app.show_sql_workspace(ui));
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| app.show_sql_workspace(ui));
             },
         );
     };
@@ -1828,7 +1874,8 @@ fn a_long_sql_error_wraps_inside_the_window() {
     app.sql_error = Some(error.clone());
     let ctx = egui::Context::default();
     ui::theme::apply(&ctx);
-    let output = ctx.run(
+    let output = run_ui(
+        &ctx,
         egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
@@ -1836,8 +1883,8 @@ fn a_long_sql_error_wraps_inside_the_window() {
             )),
             ..Default::default()
         },
-        |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| app.show_sql_workspace(ui));
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| app.show_sql_workspace(ui));
         },
     );
     let galley = output
@@ -2013,6 +2060,20 @@ fn two_spellings_of_a_path_are_one_recent_file() {
     assert_eq!(app.session.recent_files, vec![path]);
 }
 
+/// A file dropped on the window, as the window system hands it over.
+#[derive(Debug)]
+struct DroppedPath(std::path::PathBuf);
+
+impl egui::DroppedFile for DroppedPath {
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        std::fs::read(&self.0).map_err(|error| error.to_string())
+    }
+}
+
 #[test]
 fn opens_a_file_dropped_on_the_window() {
     let (_directory, _source, path) = source(3);
@@ -2020,14 +2081,11 @@ fn opens_a_file_dropped_on_the_window() {
         PaviApp::new_with_store(None, SessionStore::new(path.with_extension("session.json")));
     let context = egui::Context::default();
     context.begin_pass(egui::RawInput {
-        dropped_files: vec![egui::DroppedFile {
-            path: Some(path.clone()),
-            ..Default::default()
-        }],
+        dropped_files: vec![std::sync::Arc::new(DroppedPath(path.clone()))],
         ..Default::default()
     });
     app.open_dropped_files(&context);
-    let _ = context.end_pass();
+    let _ = end_pass(&context);
 
     poll_until_opened(&mut app);
     assert_eq!(app.grid.rows, 3);
@@ -2771,7 +2829,7 @@ fn profiles_every_column_and_compares_two_tabs() {
     context.begin_pass(egui::RawInput::default());
     app.show_compare_window(&context);
     app.show_file_profile_window(&context);
-    let _ = context.end_pass();
+    let _ = end_pass(&context);
     assert_eq!(app.compare.other.as_deref(), Some("after"));
     assert_eq!(app.compare.key.as_deref(), Some("id"));
 
@@ -2804,7 +2862,7 @@ fn applies_and_saves_the_theme_choice() {
     let light = (
         app.light_applied,
         ui::theme::panel(),
-        context.style().visuals.panel_fill,
+        context.global_style().visuals.panel_fill,
     );
     app.set_theme_choice(ThemeChoice::System);
     app.apply_theme_choice(&context);
@@ -2815,7 +2873,7 @@ fn applies_and_saves_the_theme_choice() {
     let oak = (
         app.light_applied,
         ui::theme::accent(),
-        context.style().visuals.selection.stroke.color,
+        context.global_style().visuals.selection.stroke.color,
         store.load().preferences.accent,
     );
     app.set_accent(Accent::Blue);
@@ -2824,7 +2882,7 @@ fn applies_and_saves_the_theme_choice() {
     let sepia = (
         app.light_applied,
         ui::theme::background(),
-        context.style().visuals.extreme_bg_color,
+        context.global_style().visuals.extreme_bg_color,
         store.load().preferences.preset,
     );
     app.set_preset(Preset::Gnome);
@@ -2893,7 +2951,7 @@ fn only_macos_keeps_the_system_window_frame() {
 #[test]
 fn draws_with_one_graphics_api_at_a_time_before_opengl() {
     use crate::app::wgpu_backends_on;
-    use wgpu::Backends;
+    use eframe::wgpu::Backends;
     assert_eq!(
         wgpu_backends_on("windows", None),
         [Backends::GL, Backends::VULKAN, Backends::DX12]
@@ -3087,8 +3145,8 @@ fn a_spinner_redraws_at_thirty_frames_a_second_not_every_frame() {
         let ctx = egui::Context::default();
         let mut delay = Duration::MAX;
         for frame in 0..3 {
-            let output = ctx.run(grid_frame(f64::from(frame), vec![]), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| show(ui));
+            let output = run_ui(&ctx, grid_frame(f64::from(frame), vec![]), |ui| {
+                egui::CentralPanel::default().show(ui, |ui| show(ui));
             });
             delay = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
         }
@@ -3397,16 +3455,18 @@ fn frame_time_while_scrolling() {
             egui::Event::MouseWheel {
                 unit: egui::MouseWheelUnit::Point,
                 delta: egui::vec2(0.0, -20.0 * ROW_HEIGHT),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
                 modifiers: egui::Modifiers::NONE,
             },
         ];
         let started = Instant::now();
         app.pages.begin_frame();
         let _ = app.pages.poll(&mut app.grid);
-        let output = ctx.run(grid_frame(f64::from(frame) / 60.0, events), |ctx| {
-            app.show_top_bar(ctx);
-            app.show_inspector_panel(ctx);
-            egui::CentralPanel::default().show(ctx, |ui| app.show_grid(ui));
+        let output = run_ui(&ctx, grid_frame(f64::from(frame) / 60.0, events), |ui| {
+            app.show_top_bar(ui);
+            app.show_inspector_panel(ui);
+            egui::CentralPanel::default().show(ui, |ui| app.show_grid(ui));
         });
         let _ = ctx.tessellate(output.shapes, output.pixels_per_point);
         times.push(started.elapsed().as_secs_f64() * 1000.0);
@@ -3527,8 +3587,8 @@ fn number_formats_change_only_what_the_grid_shows() {
     );
     let mut output = None;
     for _ in 0..3 {
-        output = Some(ctx.run(grid_frame(0.0, vec![]), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| app.show_grid(ui));
+        output = Some(run_ui(&ctx, grid_frame(0.0, vec![]), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| app.show_grid(ui));
         }));
     }
     let texts = output
@@ -3600,7 +3660,7 @@ fn zoom_is_restored_bounded_and_saved() {
     let ctx = egui::Context::default();
     // A zoom set in one frame takes effect at the start of the next.
     let frame = |app: &mut PaviApp| {
-        let _ = ctx.run(egui::RawInput::default(), |ctx| app.apply_zoom(ctx));
+        let _ = run_pass(&ctx, egui::RawInput::default(), |ctx| app.apply_zoom(ctx));
     };
     frame(&mut app);
     frame(&mut app);
@@ -3628,8 +3688,8 @@ fn column_menu_keeps_seven_rows_and_the_rest_in_submenus() {
     let mut time = 0.0;
     let mut render = |app: &mut PaviApp, events: Vec<egui::Event>| {
         time += 0.1;
-        ctx.run(grid_frame(time, events), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| app.show_grid(ui));
+        run_ui(&ctx, grid_frame(time, events), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| app.show_grid(ui));
         })
     };
     let texts = |output: &egui::FullOutput| {
@@ -3723,8 +3783,8 @@ fn a_row_number_click_selects_the_whole_row() {
     let mut time = 0.0;
     let mut render = |app: &mut PaviApp, events: Vec<egui::Event>| {
         time += 0.1;
-        ctx.run(grid_frame(time, events), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| app.show_grid(ui));
+        run_ui(&ctx, grid_frame(time, events), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| app.show_grid(ui));
         })
     };
     // Row numbers are the leftmost texts; "3" is the third row's.
@@ -3771,13 +3831,18 @@ fn a_row_number_click_selects_the_whole_row() {
     // Shift+click on row 5's number takes rows 3 to 5.
     let output = render(&mut app, vec![]);
     let at = number(&output, "5");
-    let _ = ctx.run(
-        egui::RawInput {
-            modifiers: egui::Modifiers::SHIFT,
-            ..grid_frame(10.0, click(at, egui::Modifiers::SHIFT))
-        },
-        |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| app.show_grid(ui));
+    let _ = run_ui(
+        &ctx,
+        grid_frame(
+            10.0,
+            [
+                vec![egui::Event::ModifiersChanged(egui::Modifiers::SHIFT)],
+                click(at, egui::Modifiers::SHIFT),
+            ]
+            .concat(),
+        ),
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| app.show_grid(ui));
         },
     );
     assert!((2..=4).all(|row| app.grid.is_row_selected(row)));
@@ -3792,7 +3857,8 @@ fn filter_box_stays_beside_the_view_switch_in_a_wide_window() {
     ui::theme::apply(&ctx);
     // Where the filter box's hint starts, and where the Chart switch ends.
     let mut layout = |width: f32| {
-        let output = ctx.run(
+        let output = run_ui(
+            &ctx,
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
@@ -3800,7 +3866,7 @@ fn filter_box_stays_beside_the_view_switch_in_a_wide_window() {
                 )),
                 ..Default::default()
             },
-            |ctx| app.show_top_bar(ctx),
+            |ui| app.show_top_bar(ui),
         );
         let find = |label: &str| {
             output
@@ -3869,25 +3935,26 @@ fn ctrl_3_shows_the_chart_form_beside_its_chart() {
     let ctx = egui::Context::default();
     ui::theme::apply(&ctx);
     // Ctrl is held for the frame, as when the key is pressed.
-    let _ = ctx.run(
-        egui::RawInput {
-            modifiers: egui::Modifiers::COMMAND,
-            ..grid_frame(
-                0.0,
-                vec![egui::Event::Key {
+    let _ = run_pass(
+        &ctx,
+        grid_frame(
+            0.0,
+            vec![
+                egui::Event::ModifiersChanged(egui::Modifiers::COMMAND),
+                egui::Event::Key {
                     key: egui::Key::Num3,
                     physical_key: None,
                     pressed: true,
                     repeat: false,
                     modifiers: egui::Modifiers::COMMAND,
-                }],
-            )
-        },
+                },
+            ],
+        ),
         |ctx| app.handle_global_shortcuts(ctx),
     );
     assert_eq!(app.workspace, Workspace::Chart);
-    let output = ctx.run(grid_frame(0.1, vec![]), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| app.show_chart_view(ui));
+    let output = run_ui(&ctx, grid_frame(0.1, vec![]), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| app.show_chart_view(ui));
     });
     let text_x = |label: &str| {
         output.shapes.iter().find_map(|shape| match &shape.shape {
@@ -3912,7 +3979,8 @@ fn ctrl_comma_opens_preferences_and_esc_closes_them() {
         repeat: false,
         modifiers,
     };
-    let _ = ctx.run(
+    let _ = run_pass(
+        &ctx,
         grid_frame(0.0, vec![press(egui::Key::Comma, egui::Modifiers::COMMAND)]),
         |ctx| app.handle_global_shortcuts(ctx),
     );
@@ -3920,7 +3988,7 @@ fn ctrl_comma_opens_preferences_and_esc_closes_them() {
     let mut output = None;
     // A window lays itself out in its first frame and shows in the next.
     for time in [0.1, 0.15] {
-        output = Some(ctx.run(grid_frame(time, vec![]), |ctx| {
+        output = Some(run_pass(&ctx, grid_frame(time, vec![]), |ctx| {
             app.show_preferences_window(ctx);
         }));
     }
@@ -3939,7 +4007,8 @@ fn ctrl_comma_opens_preferences_and_esc_closes_them() {
             "{label} in {texts:?}"
         );
     }
-    let _ = ctx.run(
+    let _ = run_pass(
+        &ctx,
         grid_frame(0.2, vec![press(egui::Key::Escape, egui::Modifiers::NONE)]),
         |ctx| app.show_preferences_window(ctx),
     );
@@ -3958,14 +4027,14 @@ fn f1_opens_the_shortcuts_list() {
         repeat: false,
         modifiers: egui::Modifiers::NONE,
     };
-    let _ = ctx.run(grid_frame(0.0, vec![press(egui::Key::F1)]), |ctx| {
+    let _ = run_pass(&ctx, grid_frame(0.0, vec![press(egui::Key::F1)]), |ctx| {
         app.handle_global_shortcuts(ctx);
     });
     assert!(app.show_shortcuts);
     let mut output = None;
     // A window lays itself out in its first frame and shows in the next.
     for time in [0.1, 0.15] {
-        output = Some(ctx.run(grid_frame(time, vec![]), |ctx| {
+        output = Some(run_pass(&ctx, grid_frame(time, vec![]), |ctx| {
             ui::shortcuts::window(ctx, &mut app.show_shortcuts);
         }));
     }
@@ -3974,9 +4043,13 @@ fn f1_opens_the_shortcuts_list() {
         &shape.shape,
         egui::Shape::Text(text) if text.galley.job.text == "Move the tab left / right"
     )));
-    let _ = ctx.run(grid_frame(0.2, vec![press(egui::Key::Escape)]), |ctx| {
-        ui::shortcuts::window(ctx, &mut app.show_shortcuts);
-    });
+    let _ = run_pass(
+        &ctx,
+        grid_frame(0.2, vec![press(egui::Key::Escape)]),
+        |ctx| {
+            ui::shortcuts::window(ctx, &mut app.show_shortcuts);
+        },
+    );
     assert!(!app.show_shortcuts);
 }
 
@@ -5041,7 +5114,7 @@ fn undo_and_redo_go_back_and_forth_through_the_view() {
     // And forward again, with Ctrl+Y.
     let ctx = egui::Context::default();
     for _ in 0..3 {
-        let _ = ctx.run(ctrl_key(egui::Key::Y, false), |ctx| {
+        let _ = run_pass(&ctx, ctrl_key(egui::Key::Y, false), |ctx| {
             app.handle_global_shortcuts(ctx)
         });
         settle(&mut app);
@@ -5051,7 +5124,7 @@ fn undo_and_redo_go_back_and_forth_through_the_view() {
     assert_eq!(app.grid.columns, 2);
 
     // Ctrl+Z goes back; something new drops what was undone.
-    let _ = ctx.run(ctrl_key(egui::Key::Z, false), |ctx| {
+    let _ = run_pass(&ctx, ctrl_key(egui::Key::Z, false), |ctx| {
         app.handle_global_shortcuts(ctx)
     });
     settle(&mut app);

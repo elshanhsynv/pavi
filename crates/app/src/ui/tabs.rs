@@ -25,7 +25,7 @@ enum TabAction {
 impl PaviApp {
     /// One tab per open file or folder, under the top bar. Shown once a second
     /// tab is open; with one tab the top bar's file button names it.
-    pub(in crate::app) fn show_tab_strip(&mut self, ctx: &egui::Context) {
+    pub(in crate::app) fn show_tab_strip(&mut self, ui: &mut egui::Ui) {
         if self.tab_count() < 2 {
             return;
         }
@@ -34,8 +34,8 @@ impl PaviApp {
         let reveal = self.tabs.revealed != Some(self.tab_id);
         self.tabs.revealed = Some(self.tab_id);
         let mut action = None;
-        egui::TopBottomPanel::top("tab_strip")
-            .exact_height(theme::TAB_BAR_HEIGHT)
+        egui::Panel::top("tab_strip")
+            .exact_size(theme::TAB_BAR_HEIGHT)
             .frame(
                 egui::Frame::new()
                     .fill(theme::panel())
@@ -45,7 +45,7 @@ impl PaviApp {
                     }),
             )
             .show_separator_line(false)
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 1.0;
                     egui::ScrollArea::horizontal()
@@ -126,12 +126,12 @@ fn tab(ui: &mut egui::Ui, index: usize, label: &TabLabel) -> (egui::Rect, Option
     // dragged after it moves.
     let response = ui.interact(
         rect,
-        egui::Id::new(("tab", label.id)),
+        egui::Id::unique(("tab", label.id)),
         egui::Sense::click_and_drag(),
     );
     response.widget_info(|| {
         egui::WidgetInfo::selected(
-            egui::WidgetType::SelectableLabel,
+            egui::Role::Button,
             ui.is_enabled(),
             label.active,
             &label.title,
@@ -194,7 +194,7 @@ fn tab(ui: &mut egui::Ui, index: usize, label: &TabLabel) -> (egui::Rect, Option
     let close = ui
         .interact(
             close_rect,
-            ui.id().with(("close_tab", index)),
+            ui.scope_id().with(("close_tab", index)),
             egui::Sense::click(),
         )
         .on_hover_text("Close tab (Ctrl+W)");

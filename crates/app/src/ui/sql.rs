@@ -16,7 +16,7 @@ const SAVED_MENU_WIDTH: f32 = 420.0;
 
 /// Id of the SQL editor, for its cursor and keyboard focus.
 pub fn sql_editor_id() -> egui::Id {
-    egui::Id::new("sql_editor")
+    egui::Id::unique("sql_editor")
 }
 
 impl PaviApp {
@@ -144,10 +144,10 @@ impl PaviApp {
         }
 
         let font = egui::TextStyle::Monospace.resolve(ui.style());
-        let mut layouter = |ui: &egui::Ui, text: &str, wrap_width: f32| {
-            let mut job = highlight(text, &columns, &tables, font.clone());
+        let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap_width: f32| {
+            let mut job = highlight(text.as_str(), &columns, &tables, font.clone());
             job.wrap.max_width = wrap_width;
-            ui.fonts(|fonts| fonts.layout_job(job))
+            ui.painter().layout_job(job)
         };
         let output = egui::TextEdit::multiline(&mut self.sql_input)
             .id(id)
@@ -158,7 +158,7 @@ impl PaviApp {
             .layouter(&mut layouter)
             .hint_text("SELECT column, COUNT(*) FROM dataset WHERE … GROUP BY column LIMIT 100")
             .show(ui);
-        let cursor = output.cursor_range.map(|range| range.primary.ccursor.index);
+        let cursor = output.cursor_range.map(|range| range.primary.index.0);
         if !output.response.has_focus() {
             self.sql_completion = None;
         } else if output.response.changed() {
@@ -204,7 +204,7 @@ impl PaviApp {
             let at = output.galley_pos
                 + output
                     .galley
-                    .pos_from_cursor(&range.primary)
+                    .pos_from_cursor(range.primary)
                     .left_bottom()
                     .to_vec2();
             let mut clicked = None;
@@ -241,7 +241,7 @@ impl PaviApp {
                 output.response.request_focus();
             }
         }
-        output.response
+        output.response.response
     }
 
     /// Replaces the word being typed with completion `index` and puts the cursor

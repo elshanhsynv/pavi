@@ -24,7 +24,7 @@ mod state;
 mod summarize;
 mod view;
 
-use eframe::egui;
+use eframe::{egui, wgpu};
 use std::path::PathBuf;
 
 fn main() -> eframe::Result {

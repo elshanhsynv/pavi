@@ -395,18 +395,21 @@ impl PaviApp {
         else {
             return;
         };
-        self.chart.pending_png = Some(path);
-        ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
+        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+        self.chart.pending_png = Some((path, receiver));
+        let repaint = ctx.clone();
+        ctx.request_screenshot(move |image| {
+            // The receiver is gone only when the chart moved on.
+            if sender.send(image).is_ok() {
+                repaint.request_repaint();
+            }
+        });
     }
 
     fn poll_chart_image(&mut self, ctx: &egui::Context) {
-        if let Some(path) = self.chart.pending_png.clone() {
-            let screenshot = ctx.input(|input| {
-                input.events.iter().find_map(|event| match event {
-                    egui::Event::Screenshot { image, .. } => Some(Arc::clone(image)),
-                    _ => None,
-                })
-            });
+        if let Some((path, receiver)) = &self.chart.pending_png {
+            let screenshot = receiver.try_recv().ok();
+            let path = path.clone();
             if let (Some(image), Some(rect)) = (screenshot, self.chart.drawn_at) {
                 self.chart.pending_png = None;
                 let region = image.region(&rect, Some(ctx.pixels_per_point()));

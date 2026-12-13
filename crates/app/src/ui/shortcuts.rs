@@ -68,7 +68,7 @@ pub(crate) fn window(ctx: &egui::Context, open: &mut bool) {
         // small window.
         widgets::card(ui, |ui| {
             egui::ScrollArea::vertical()
-                .max_height((ctx.screen_rect().height() - 120.0).max(160.0))
+                .max_height((ctx.content_rect().height() - 120.0).max(160.0))
                 .show(ui, |ui| {
                     egui::Grid::new("shortcuts")
                         .num_columns(2)

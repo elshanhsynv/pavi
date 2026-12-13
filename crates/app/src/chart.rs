@@ -860,8 +860,12 @@ impl ChartSource {
 pub(crate) struct ChartState {
     /// Where the chart was last drawn on screen, for saving it as PNG.
     pub(crate) drawn_at: Option<eframe::egui::Rect>,
-    /// A PNG waiting for the window screenshot it is cut from.
-    pub(crate) pending_png: Option<std::path::PathBuf>,
+    /// A PNG waiting for the window screenshot it is cut from, which egui
+    /// hands over through a callback, so it comes on a channel.
+    pub(crate) pending_png: Option<(
+        std::path::PathBuf,
+        std::sync::mpsc::Receiver<std::sync::Arc<eframe::egui::ColorImage>>,
+    )>,
     /// An image being written on another thread: the path or an error.
     pub(crate) saving:
         Option<std::sync::mpsc::Receiver<std::result::Result<std::path::PathBuf, String>>>,
@@ -992,7 +996,7 @@ impl ChartState {
 
 /// A screenshot region as PNG bytes.
 pub(crate) fn encode_png(image: &eframe::egui::ColorImage) -> Result<Vec<u8>> {
-    let [width, height] = image.size;
+    let [width, height] = image.resolution();
     let mut bytes = Vec::new();
     {
         let mut encoder =
@@ -1001,7 +1005,7 @@ pub(crate) fn encode_png(image: &eframe::egui::ColorImage) -> Result<Vec<u8>> {
         encoder.set_depth(png::BitDepth::Eight);
         let mut writer = encoder.write_header()?;
         let pixels = image
-            .pixels
+            .pixels()
             .iter()
             .flat_map(|pixel| pixel.to_srgba_unmultiplied())
             .collect::<Vec<u8>>();
