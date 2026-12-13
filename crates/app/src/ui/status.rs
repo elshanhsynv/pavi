@@ -140,14 +140,18 @@ pub fn show(ui: &mut egui::Ui, status: StatusBar<'_>) -> bool {
                         let response = ui.add(
                             egui::TextEdit::singleline(status.jump_input)
                                 .id(jump_box_id())
-                                .desired_width(JUMP_BOX_WIDTH)
+                                // The width includes the margins.
+                                .desired_width(JUMP_BOX_WIDTH + Spacing::Md.px() * 2.0)
                                 .font(theme::small())
                                 .align(egui::Align2::LEFT_CENTER)
                                 // As tall as the bar's other controls, with the
                                 // padding every other text box has.
-                                .min_size(egui::vec2(JUMP_BOX_WIDTH, STATUS_CONTROL_HEIGHT))
+                                .min_size(egui::vec2(
+                                    JUMP_BOX_WIDTH + Spacing::Md.px() * 2.0,
+                                    STATUS_CONTROL_HEIGHT,
+                                ))
                                 .margin(Spacing::Md.symmetric(Spacing::None))
-                                .hint_text("Go to row"),
+                                .hint_text(egui::RichText::new("Go to row").font(theme::small())),
                         );
                         if response.lost_focus()
                             && ui.input(|input| input.key_pressed(egui::Key::Enter))

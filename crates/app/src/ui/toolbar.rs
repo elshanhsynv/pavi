@@ -312,10 +312,11 @@ impl PaviApp {
             .as_ref()
             .is_some_and(|filtered| filtered.kind == QueryKind::Filter);
         let clearable = filtering || !self.filter_input.is_empty();
-        // The text edit reports its inner rect; the margins hold the icon and clear button.
+        // The margins hold the icon and the clear button; the width and the
+        // rect egui reports include them.
         const LEFT: i8 = 28;
         const RIGHT: i8 = 26;
-        let width = ui.available_width().clamp(120.0, 620.0) - f32::from(LEFT + RIGHT);
+        let width = ui.available_width().clamp(120.0, 620.0);
         let id = egui::Id::unique("filter_search");
         // Column names for the word being typed (ADR 0027); Tab takes the first.
         let names = self
@@ -354,10 +355,7 @@ impl PaviApp {
                 })
                 .hint_text("Filter rows, e.g. amount > 100"),
         );
-        let rect = egui::Rect::from_min_max(
-            response.rect.min - egui::vec2(f32::from(LEFT), 0.0),
-            response.rect.max + egui::vec2(f32::from(RIGHT), 0.0),
-        );
+        let rect = response.rect;
         self.filter_suggestions_hovered = false;
         if completed.is_none() && !suggestions.is_empty() {
             let area = egui::Area::new(id.with("suggestions"))

@@ -156,7 +156,13 @@ impl PaviApp {
             .desired_width(f32::INFINITY)
             .margin(Spacing::Md.margin())
             .layouter(&mut layouter)
-            .hint_text("SELECT column, COUNT(*) FROM dataset WHERE … GROUP BY column LIMIT 100")
+            // egui 0.38 draws the hint as its own label, so it needs the font too.
+            .hint_text(
+                egui::RichText::new(
+                    "SELECT column, COUNT(*) FROM dataset WHERE … GROUP BY column LIMIT 100",
+                )
+                .monospace(),
+            )
             .show(ui);
         let cursor = output.cursor_range.map(|range| range.primary.index.0);
         if !output.response.has_focus() {
