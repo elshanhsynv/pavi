@@ -20,6 +20,7 @@ use arrow_cast::parse::{Parser, string_to_datetime};
 use arrow_schema::{DataType, Schema, TimeUnit};
 use parquet::file::statistics::Statistics;
 
+use crate::fields::{FieldPath, find_path, path_values};
 use crate::types::{is_binary, is_comparable, is_numeric, is_string};
 
 /// Most comparisons one filter may hold, counting every value of an `IN` list.
@@ -239,7 +240,7 @@ impl FilterExpr {
         }
         let mut columns = Vec::new();
         self.for_each_comparison(&mut |comparison| {
-            let column = comparison.column_index(schema)?;
+            let column = comparison.target(schema)?.column;
             if !columns.contains(&column) {
                 columns.push(column);
             }
@@ -264,8 +265,16 @@ impl FilterExpr {
     ) -> Result<BooleanArray> {
         match self {
             Self::Compare(comparison) => {
-                let position = position_of(comparison.column_index(schema)?)?;
-                comparison.evaluate_batch(batch, position)
+                let target = comparison.target(schema)?;
+                let position = position_of(target.column)?;
+                if target.fields.is_empty() {
+                    return comparison.evaluate_batch(batch, position);
+                }
+                let column = batch
+                    .columns()
+                    .get(position)
+                    .ok_or_else(|| anyhow!("column {} was not read", target.column))?;
+                comparison.evaluate_array(path_values(column, &target.fields)?.as_ref())
             }
             Self::AnyContains(text) => {
                 let needle = crate::value::TextNeedle::new(text);
@@ -721,29 +730,50 @@ impl Comparison {
         }
     }
 
-    /// The source column this test reads: the column named `column`, or else,
-    /// when `column` is a number, the column at that 0-based position. A name
-    /// is tried first, so a column called `7` is found by its name.
+    /// The source column this test compares: the column named `column`, or
+    /// else, when `column` is a number, the column at that 0-based position. A
+    /// name is tried first, so a column called `7` is found by its name. A test
+    /// on a struct's field ([`Self::target`]) is an error here, so statistics,
+    /// page indexes and bloom filters, which hold the column's own values, are
+    /// never used for it.
     pub fn column_index(&self, schema: &Schema) -> Result<usize> {
+        let target = self.target(schema)?;
+        if !target.fields.is_empty() {
+            bail!("{} is a field of a struct column", self.column);
+        }
+        Ok(target.column)
+    }
+
+    /// What this test reads: the column [`Self::column_index`] finds or, when
+    /// no column has the name and it is written `column.field…`, a field of a
+    /// struct column (`fields::find_path`).
+    pub fn target(&self, schema: &Schema) -> Result<FieldPath> {
+        let plain = |column: usize| FieldPath {
+            column,
+            fields: Vec::new(),
+            data_type: schema.field(column).data_type().clone(),
+        };
         if let Some(index) = schema
             .fields()
             .iter()
             .position(|field| field.name() == &self.column)
         {
-            return Ok(index);
+            return Ok(plain(index));
         }
         if let Ok(index) = self.column.parse::<usize>() {
             if index < schema.fields().len() {
-                return Ok(index);
+                return Ok(plain(index));
             }
             bail!("filter column index {index} out of range");
         }
-        bail!("unknown filter column '{}'", self.column)
+        match find_path(schema, &self.column)? {
+            Some(path) => Ok(path),
+            None => bail!("unknown filter column '{}'", self.column),
+        }
     }
 
     pub fn validate_schema(&self, schema: &Schema) -> Result<()> {
-        let column = self.column_index(schema)?;
-        self.validate_type(schema.field(column).data_type())
+        self.validate_type(&self.target(schema)?.data_type)
     }
 
     /// Checks that this operator and value can be used on a column of `data_type`.
@@ -882,7 +912,15 @@ impl Comparison {
         batch: &RecordBatch,
         column_position: usize,
     ) -> Result<BooleanArray> {
-        let array = batch.column(column_position).as_ref();
+        let array = batch
+            .columns()
+            .get(column_position)
+            .ok_or_else(|| anyhow!("column {column_position} was not read"))?;
+        self.evaluate_array(array.as_ref())
+    }
+
+    /// Which values of `array` pass the test.
+    pub fn evaluate_array(&self, array: &dyn Array) -> Result<BooleanArray> {
         let data_type = array.data_type();
         self.validate_type(data_type)?;
         if matches!(self.op, FilterOp::IsNull | FilterOp::IsNotNull) {
@@ -2435,6 +2473,71 @@ mod tests {
     fn rejects_bad_filters() {
         assert!(Comparison::parse("").is_err());
         assert!(Comparison::parse("abc").is_err());
+    }
+
+    #[test]
+    fn filters_on_struct_fields_without_their_columns_statistics() {
+        use arrow_array::StructArray;
+        let fields = arrow_schema::Fields::from(vec![
+            Field::new("user", DataType::Utf8, true),
+            Field::new("score", DataType::Int32, true),
+        ]);
+        let payload = StructArray::new(
+            fields.clone(),
+            vec![
+                Arc::new(StringArray::from(vec!["ann", "bo", "cy"])),
+                Arc::new(Int32Array::from(vec![5, 7, 9])),
+            ],
+            Some(vec![true, true, false].into()),
+        );
+        let batch = RecordBatch::try_from_iter(vec![
+            (
+                "id",
+                Arc::new(Int32Array::from(vec![1, 2, 3])) as arrow_array::ArrayRef,
+            ),
+            ("payload", Arc::new(payload)),
+        ])
+        .unwrap();
+        let schema = batch.schema();
+        let filter = FilterExpr::parse("payload.score > 6 AND id >= 1").unwrap();
+        filter.validate_schema(&schema).unwrap();
+        assert_eq!(filter.columns(&schema).unwrap(), vec![0, 1]);
+        // The third struct is null, so its fields are too.
+        assert_eq!(
+            filter.evaluate_batch(&batch).unwrap(),
+            BooleanArray::from(vec![false, true, false])
+        );
+        let nulls = FilterExpr::parse("payload.user IS NULL").unwrap();
+        assert_eq!(
+            nulls.evaluate_batch(&batch).unwrap(),
+            BooleanArray::from(vec![false, false, true])
+        );
+        assert_eq!(filter.to_string(), "payload.score > 6 AND id >= 1");
+        // Statistics of the column are never asked for a field's test.
+        let field = Comparison::parse("payload.score > 100").unwrap();
+        assert!(field.column_index(&schema).is_err());
+        assert_eq!(field.target(&schema).unwrap().fields, vec![1]);
+        let asked = std::cell::Cell::new(false);
+        let statistics = |_: usize| {
+            asked.set(true);
+            None
+        };
+        assert!(FilterExpr::Compare(field.clone()).might_match(&schema, &statistics));
+        assert!(!FilterExpr::Compare(field).must_match(&schema, &statistics));
+        assert!(!asked.get());
+        for (text, message) in [
+            ("payload.age > 1", "no field age"),
+            ("payload > 1", "filtering is not supported"),
+            ("id.x == 1", "only a struct has fields"),
+            ("nothing.x == 1", "unknown filter column"),
+        ] {
+            let error = Comparison::parse(text)
+                .unwrap()
+                .validate_schema(&schema)
+                .unwrap_err();
+            let error = format!("{error:#}");
+            assert!(error.contains(message), "{text}: {error}");
+        }
     }
 
     #[test]

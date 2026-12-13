@@ -2057,6 +2057,29 @@ fn reads_projected_top_level_nested_columns_without_flattening() {
             .contains("SUM needs a number column"),
         "{aggregate_error}"
     );
+
+    // A filter on a struct's field reads the struct column, even when the
+    // result shows other columns only, and counts like any filter.
+    let filter = FilterExpr::parse("payload.code == 8").unwrap();
+    let projection = Projection::columns(vec![0], source.column_count()).unwrap();
+    let matched = source
+        .read_filtered_window(&filter, 0, 10, &projection)
+        .unwrap();
+    assert_eq!(matched.num_rows(), 1);
+    assert_eq!(matched.num_columns(), 1);
+    assert_eq!(
+        source
+            .count_matches_by_row_group(&filter, &|_| false)
+            .unwrap(),
+        [1]
+    );
+    let labelled = FilterExpr::parse("payload.label IS NOT NULL").unwrap();
+    assert_eq!(
+        source
+            .count_matches_by_row_group(&labelled, &|_| false)
+            .unwrap(),
+        [1]
+    );
 }
 
 #[test]

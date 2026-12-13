@@ -2595,6 +2595,40 @@ fn opens_a_csv_file_and_filters_it() {
 }
 
 #[test]
+fn filters_and_queries_the_fields_of_nested_objects() {
+    let directory = TempDir::new().unwrap();
+    let path = directory.path().join("events.jsonl");
+    std::fs::write(
+        &path,
+        "{\"id\":1,\"payload\":{\"user\":\"ann\",\"score\":5}}\n\
+         {\"id\":2,\"payload\":{\"user\":\"bo\",\"score\":7}}\n\
+         {\"id\":3,\"payload\":null}\n",
+    )
+    .unwrap();
+    let mut app = PaviApp::new_with_store(
+        None,
+        SessionStore::new(directory.path().join("session.json")),
+    );
+    app.open_path(path);
+    poll_until_opened(&mut app);
+    assert_eq!(app.grid.rows, 3);
+
+    app.filter_input = "payload.score >= 6 OR payload.user IS NULL".to_string();
+    app.apply_filter();
+    poll_until_idle(&mut app);
+    assert!(app.filter_error.is_none(), "{:?}", app.filter_error);
+    assert_eq!(filtered_ids(&app), vec!["2", "3"]);
+
+    app.sql_input = "SELECT id, UPPER(payload.user) AS who FROM dataset \
+                     WHERE payload.score > 1 ORDER BY payload.score DESC"
+        .into();
+    app.run_sql();
+    poll_until_idle(&mut app);
+    assert!(app.sql_error.is_none(), "{:?}", app.sql_error);
+    assert_eq!(grid_rows(&app), ["2,BO", "1,ANN"]);
+}
+
+#[test]
 fn keeps_a_url_as_typed_and_reports_when_it_cannot_be_read() {
     use std::io::{BufRead, BufReader, Write};
 

@@ -8,6 +8,7 @@ matches the tag as the GitHub Release notes, so write entries for users.
 ## [Unreleased]
 
 ### Added
+- Filter, sort, group and calculate on the fields inside struct columns, as in Parquet from Spark or BigQuery and nested JSON objects. Write `payload.user_id == 42` in the filter box, or `SELECT payload.country, COUNT(*) FROM dataset GROUP BY payload.country` in SQL, at any depth (`payload.geo.lat`). In SQL, `t.payload.user_id`, `(payload).user_id` and `payload['user_id']` work too, and so does a formula in Add a column. A field of an empty (null) struct is null. When a query also reads a table called `payload`, `payload.user_id` still means that table's column. List items and map keys can't be read yet.
 - Click a row number to select the whole row, and Shift+click another to select the rows between. A selected row is highlighted like a selected cell, and copy, totals and the Inspector work on it as on any selection.
 - A Preferences dialog (☰ → Preferences, or Ctrl+,) for the theme, style, accent and zoom, laid out in GNOME's grouped rows.
 - Four styles in Preferences: GNOME, Sepia (warm paper), Ocean (cool blue-greys) and High contrast, each in dark and light, with any accent.

@@ -1,8 +1,69 @@
 //! Parsing: the syntax tree from `sqlparser` into an [`SqlAst`], checking
 //! the subset PAVI supports.
 
+use std::cell::RefCell;
+
 use super::plan::union_parts;
 use super::*;
+
+thread_local! {
+    /// The tables and aliases of the query being parsed and of the queries
+    /// around it, so `a.b` can be read: a column `b` of table `a` when `a`
+    /// names one of them, else the field `b` of a struct column `a`.
+    static TABLES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The tables a query reads, in [`TABLES`] while it is parsed.
+struct TableScope(usize);
+
+impl TableScope {
+    fn enter(names: Vec<String>) -> Self {
+        TABLES.with(|tables| {
+            let mut tables = tables.borrow_mut();
+            let outer = tables.len();
+            tables.extend(names);
+            Self(outer)
+        })
+    }
+}
+
+impl Drop for TableScope {
+    fn drop(&mut self) {
+        TABLES.with(|tables| tables.borrow_mut().truncate(self.0));
+    }
+}
+
+fn is_table(name: &str) -> bool {
+    TABLES.with(|tables| {
+        tables
+            .borrow()
+            .iter()
+            .any(|table| table.eq_ignore_ascii_case(name))
+    })
+}
+
+/// The names and aliases of the tables in a FROM clause.
+fn table_names(from: &[sqlparser::ast::TableWithJoins]) -> Vec<String> {
+    let mut names = Vec::new();
+    let factors = from.iter().flat_map(|source| {
+        std::iter::once(&source.relation).chain(source.joins.iter().map(|join| &join.relation))
+    });
+    for factor in factors {
+        match factor {
+            TableFactor::Table { name, alias, .. } => {
+                if let Some(identifier) = name.0.last().and_then(|part| part.as_ident()) {
+                    names.push(identifier.value.clone());
+                }
+                names.extend(alias.iter().map(|alias| alias.name.value.clone()));
+            }
+            TableFactor::Derived { alias, .. } => {
+                names.extend(alias.iter().map(|alias| alias.name.value.clone()));
+            }
+            _ => {}
+        }
+    }
+    names
+}
 
 fn parse_order_by(order_by: Option<&OrderBy>, calcs: &mut SqlCalcs) -> Result<Vec<SqlSort>> {
     let Some(order_by) = order_by else {
@@ -1000,6 +1061,55 @@ fn parse_having(expression: &Expr, calcs: &mut SqlCalcs) -> Result<SqlHaving> {
     }
 }
 
+/// A column and the struct fields read below it: `a.b` is the column `b` of
+/// table `a` when the query reads a table named `a`, else the field `b` of
+/// the column `a`; `t.a.b` is the field `b` of `t.a`.
+pub(crate) fn parse_path(expression: &Expr) -> Result<(SqlColumn, Vec<String>)> {
+    match expression {
+        Expr::Identifier(identifier) => Ok((SqlColumn::new(identifier.value.clone()), Vec::new())),
+        Expr::CompoundIdentifier(parts) => {
+            let names = parts.iter().map(|part| part.value.clone());
+            match parts.as_slice() {
+                [table, column, ..] if is_table(&table.value) => Ok((
+                    SqlColumn::qualified(table.value.clone(), column.value.clone()),
+                    names.skip(2).collect(),
+                )),
+                [column, ..] => Ok((
+                    SqlColumn::new(column.value.clone()),
+                    names.skip(1).collect(),
+                )),
+                [] => bail!("expected a column name"),
+            }
+        }
+        // `payload.user`: sqlparser reads a dotted name that ends in a word
+        // such as USER as a function written without brackets.
+        Expr::Function(function) if is_bare_name(function) => {
+            let parts = function
+                .name
+                .0
+                .iter()
+                .map(|part| {
+                    part.as_ident()
+                        .cloned()
+                        .ok_or_else(|| anyhow!("{} is not a column name", function.name))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            parse_path(&Expr::CompoundIdentifier(parts))
+        }
+        _ => bail!("expected a column name"),
+    }
+}
+
+/// Whether a "function" is a dotted name without brackets (`payload.user`),
+/// which [`parse_path`] reads as a column and its fields.
+pub(crate) fn is_bare_name(function: &sqlparser::ast::Function) -> bool {
+    matches!(function.args, FunctionArguments::None)
+        && function.over.is_none()
+        && function.filter.is_none()
+        && function.within_group.is_empty()
+        && function.name.0.len() >= 2
+}
+
 pub(crate) fn parse_column(expression: &Expr) -> Result<SqlColumn> {
     match expression {
         Expr::Identifier(identifier) => Ok(SqlColumn::new(identifier.value.clone())),
@@ -1008,7 +1118,7 @@ pub(crate) fn parse_column(expression: &Expr) -> Result<SqlColumn> {
                 table.value.clone(),
                 column.value.clone(),
             )),
-            _ => bail!("a column is written name or table.name"),
+            _ => bail!("a column is written name or table.name; ON can't use a struct's field"),
         },
         _ => bail!("expected a column name"),
     }
@@ -1159,6 +1269,10 @@ impl SqlAst {
             bail!("locking and pipe clauses are not supported");
         }
 
+        let _scope = TableScope::enter(match query.body.as_ref() {
+            SetExpr::Select(select) => table_names(&select.from),
+            _ => Vec::new(),
+        });
         let limit = parse_limit(query.limit_clause.as_ref())?;
         let mut calcs = SqlCalcs::default();
         let sort = parse_order_by(query.order_by.as_ref(), &mut calcs)?;

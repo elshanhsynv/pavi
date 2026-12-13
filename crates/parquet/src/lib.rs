@@ -6,6 +6,7 @@ pub mod dataset;
 mod encoding;
 mod excel;
 pub mod export;
+pub mod fields;
 pub mod filter;
 mod footer;
 pub mod join;
