@@ -23,6 +23,7 @@ flowchart TB
         QUERY["pavi_query<br/>SQL → LogicalPlan → PhysicalPlan → QueryExecution"]
         RUNTIME["pavi_runtime<br/>fixed worker pool, bounded mpsc, cancellation"]
         PQ["parquet_reader<br/>ParquetSource, PageCache, filter/sort/aggregate, value formatting"]
+        UPDATE["pavi_update<br/>updates from GitHub releases (ADR 0037)"]
     end
     ARROW["arrow-rs 60 / parquet 60"]
     FS[("Local files and folders; HTTPS, S3, GCS and Azure objects")]
@@ -30,6 +31,9 @@ flowchart TB
     GUI --> QUERY
     GUI --> RUNTIME
     GUI --> PQ
+    GUI --> UPDATE
+    CLI --> UPDATE
+    UPDATE -->|"HTTPS client"| PQ
     BENCH --> QUERY
     BENCH --> RUNTIME
     BENCH --> PQ
@@ -46,7 +50,7 @@ flowchart TB
 
 These are the rules the design depends on. A change that breaks one needs an ADR in [`docs/decisions/`](decisions/) first.
 
-1. **Dependencies point down.** `pavi` (app) → `pavi_query` → `pavi_runtime` → `parquet_reader`. The CLI uses `parquet_reader`, and `pavi_query` with `pavi_runtime` only for `--sql` (ADR 0011). No library depends on the GUI or the CLI, and there are no cycles.
+1. **Dependencies point down.** `pavi` (app) → `pavi_query` → `pavi_runtime` → `parquet_reader`. The CLI uses `parquet_reader`, and `pavi_query` with `pavi_runtime` only for `--sql` (ADR 0011). The app and the CLI use `pavi_update`, which uses `parquet_reader`'s HTTP client (ADR 0037). No library depends on the GUI or the CLI, and there are no cycles.
 2. **The UI thread never does file I/O or decoding.** All reads go through the runtime pool; the UI submits a task, keeps the receiver, and polls it with `try_recv()` once per frame. Known exceptions: native `rfd` dialogs and the small session JSON write.
 3. **Every buffer is bounded.** Pages, result windows, sort input, groups, profile values, chart points, history, clipboard: each has a named constant cap and a clear error when it is exceeded. A sort past its memory cap spills to temporary files, which have their own cap (ADR 0005). New in-memory collections that grow with the file need the same.
 4. **Every background result carries a `GenerationId`.** Each restart (open, filter, SQL, sort, clear) bumps the generation; consumers drop responses from older generations.

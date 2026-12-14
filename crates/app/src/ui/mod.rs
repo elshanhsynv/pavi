@@ -18,4 +18,5 @@ pub mod summarize;
 pub mod tabs;
 pub mod theme;
 pub mod toolbar;
+pub mod update;
 pub mod widgets;

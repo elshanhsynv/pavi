@@ -30,6 +30,9 @@ and `git tag -d vX.Y.Z`) and the draft release if one was created, then tag agai
 
 ## What users get
 
+The file names below, and `pavi` / `pavi-cli` inside the archives, are what installed copies
+look for when they update (ADR 0037): changing one strands them.
+
 `pavi-X.Y.Z-windows-x64.zip` with `pavi.exe` (the app; no console window), `pavi-cli.exe`,
 `completions/pavi-cli.ps1` (PowerShell), `licenses/Inter-OFL.txt` (the licence of the Inter font
 built into the app), `README.md` and `CHANGELOG.md`, plus

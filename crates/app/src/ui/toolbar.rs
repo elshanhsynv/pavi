@@ -808,6 +808,7 @@ impl PaviApp {
         let mut preferences = false;
         let mut shortcuts = false;
         let mut open_logs = false;
+        let mut updates = false;
         widgets::icon_menu(ui, "main", Icon::Menu, 260.0, |ui| {
             preferences = widgets::menu_item(ui, "Preferences", "Ctrl+,")
                 .on_hover_text("Theme, style, accent and zoom")
@@ -817,11 +818,14 @@ impl PaviApp {
             open_logs = widgets::menu_item(ui, "Open log folder", "")
                 .on_hover_text("The log and any crash reports, to send with a bug report")
                 .clicked();
-            if preferences || shortcuts || open_logs {
+            updates = widgets::menu_item(ui, "Check for updates", "")
+                .on_hover_text("Ask GitHub whether a newer PAVI has been released")
+                .clicked();
+            if preferences || shortcuts || open_logs || updates {
                 widgets::close_menu(ui);
             }
         })
-        .on_hover_text("Preferences, keyboard shortcuts and the log folder");
+        .on_hover_text("Preferences, keyboard shortcuts, the log folder and updates");
         if preferences {
             self.show_preferences = true;
         }
@@ -830,6 +834,9 @@ impl PaviApp {
         }
         if open_logs {
             self.open_log_folder();
+        }
+        if updates {
+            self.updates.check();
         }
     }
 

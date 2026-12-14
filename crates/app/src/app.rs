@@ -212,6 +212,8 @@ pub(crate) struct PaviApp {
     zoom_applied: Option<f32>,
     /// The keyboard shortcuts window (F1).
     show_shortcuts: bool,
+    /// "Check for updates" and its dialog (ADR 0037).
+    updates: crate::update::Updates,
     /// The Preferences dialog is open.
     show_preferences: bool,
     /// The filter and sort to restore once the open tab's file has opened.
@@ -495,6 +497,7 @@ impl PaviApp {
             status: "Choose a Parquet file to begin".to_string(),
             zoom_applied: None,
             show_shortcuts: false,
+            updates: crate::update::Updates::default(),
             show_preferences: false,
             pending_view: None,
             notice: None,
@@ -3368,6 +3371,11 @@ impl eframe::App for PaviApp {
         self.poll_export();
         self.poll_find();
         let next_check = self.poll_file_watch(Instant::now());
+        // Whichever comes first: the next file check or the update's answer.
+        let next_check = [next_check, self.updates.poll()]
+            .into_iter()
+            .flatten()
+            .min();
         self.show_top_bar(ui);
         ui::toolbar::window_resize_handles(ctx);
         ui::toolbar::window_edge(ctx);
@@ -3380,6 +3388,7 @@ impl eframe::App for PaviApp {
         self.show_import_window(ctx);
         ui::shortcuts::window(ctx, &mut self.show_shortcuts);
         self.show_preferences_window(ctx);
+        self.show_update_window(ctx);
         let totals = self
             .selection_totals()
             .and_then(|totals| Some((totals.short_text()?, totals.long_text()?)));

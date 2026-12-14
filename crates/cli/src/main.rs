@@ -6,6 +6,7 @@ mod output;
 mod progress;
 mod query;
 mod sort;
+mod update;
 
 use std::cell::RefCell;
 use std::io::{self, BufWriter, IsTerminal, Read, Write};
@@ -51,7 +52,11 @@ fn main() -> ExitCode {
     // locked. The run waits for it only once its output is written.
     let cleanup = std::thread::Builder::new()
         .name("pavi-cleanup".into())
-        .spawn(parquet_reader::remove_leftover_temp_folders);
+        .spawn(|| {
+            parquet_reader::remove_leftover_temp_folders();
+            // Programs an earlier `--update` moved aside (ADR 0037).
+            pavi_update::remove_old_programs();
+        });
     let mut input = io::stdin().lock();
     let result = match &args.output {
         Some(path) => run_to_file(&args, path, &mut input, STREAM_BATCH_ROWS),
@@ -128,6 +133,9 @@ fn run(
     }
     if args.man {
         return generate::man(out);
+    }
+    if args.check_update || args.update {
+        return update::run(args.update, &Progress::new(args.no_progress), out);
     }
     let file = args
         .file

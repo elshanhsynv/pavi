@@ -22,6 +22,7 @@ mod session;
 mod sql_editor;
 mod state;
 mod summarize;
+mod update;
 mod view;
 
 use eframe::{egui, wgpu};
@@ -42,7 +43,11 @@ fn main() -> eframe::Result {
     // be many GB) are removed in the background; folders in use are locked.
     let _ = std::thread::Builder::new()
         .name("pavi-cleanup".into())
-        .spawn(parquet_reader::remove_leftover_temp_folders);
+        .spawn(|| {
+            parquet_reader::remove_leftover_temp_folders();
+            // Programs an earlier update moved aside (ADR 0037).
+            pavi_update::remove_old_programs();
+        });
     // wgpu (ADR 0033), on one graphics API at a time (`app::wgpu_backends`).
     // OpenGL through glow when none can start, as on old drivers, some
     // virtual machines and remote desktops. eframe keeps its event loop, so

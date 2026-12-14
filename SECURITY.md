@@ -1,6 +1,6 @@
 # Security
 
-PAVI is a local desktop app with no network access, accounts or server. Its security comes down to
+PAVI is a local desktop app with no accounts or server. It uses the network only when asked: to open a remote file (ADR 0008) or to check for and install an update (ADR 0037). Its security comes down to
 **handling untrusted input without crashing, hanging, running out of memory or damaging files**.
 
 ## Reporting a vulnerability
@@ -31,7 +31,8 @@ Do not open a public issue. Use GitHub's private vulnerability reporting on this
 - Display text is truncated (cells to 256 chars, nested values to 8 levels / 16 items, statistics to 128 chars) so a crafted value cannot freeze rendering.
 - Writes are atomic (temp file + rename), and temp files are removed on failure or cancel.
 - No new dependency without a reason in the PR. Prefer crates already in the tree.
-- No network access. Adding any (update checks, telemetry) needs an ADR in `docs/decisions/`.
+- No network access the user didn't ask for. Adding any (background update checks, telemetry) needs an ADR in `docs/decisions/`.
+- Updates (ADR 0037) come from this repository's releases over HTTPS and are checked against the published SHA-256. Builds are not signed, so the checksum does not protect against a compromised release.
 
 ## Known gaps
 

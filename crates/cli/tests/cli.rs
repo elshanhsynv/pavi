@@ -252,3 +252,15 @@ fn prints_help_version_completions_and_the_manual_page() {
     assert_eq!(man.status.code(), Some(0));
     assert!(stdout(&man).contains(".TH pavi-cli 1"));
 }
+
+/// Refused before anything is asked of the network.
+#[test]
+fn update_options_take_nothing_else() {
+    for arguments in [
+        &["--update", "file.parquet"][..],
+        &["--check-update", "--update"],
+    ] {
+        let output = run(arguments);
+        assert_eq!(output.status.code(), Some(2), "{arguments:?}");
+    }
+}
