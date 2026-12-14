@@ -33,6 +33,8 @@ parquet_reader.workspace = true
 # `--sql` runs on the app's query engine and worker pool (ADR 0011).
 pavi_query.workspace = true
 pavi_runtime.workspace = true
+# `--update` and `--check-update` (ADR 0037), shared with the app.
+pavi_update.workspace = true
 # Terminal column widths for the preview table (CJK and most emoji take two
 # columns). Already in the tree through egui's dependencies.
 unicode-width = "0.1"

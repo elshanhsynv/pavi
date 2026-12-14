@@ -21,6 +21,8 @@ serde_json.workspace = true
 parquet_reader.workspace = true
 pavi_runtime.workspace = true
 pavi_query.workspace = true
+# "Check for updates" (ADR 0037), shared with pavi-cli.
+pavi_update.workspace = true
 parquet.workspace = true
 # The log file's facade; already in the tree through eframe, whose warnings
 # (graphics, window) then land in the same log.

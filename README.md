@@ -14,6 +14,7 @@ Download the archive for your system from the [latest release](https://github.co
 - **Windows:** the builds are not code-signed yet, so SmartScreen may warn on first launch ("More info" → "Run anyway").
 - **Linux:** built on Ubuntu's latest image; needs a matching glibc and an X11 or Wayland desktop.
 - **macOS:** no download yet. Build from source (below); CI builds and tests on macOS.
+- **Updates:** ☰ → Check for updates, or `pavi-cli --update`. PAVI contacts GitHub only then. Version 0.9.5 and earlier have to be replaced by hand once.
 - Each archive has a `.sha256` file: `sha256sum -c pavi-X.Y.Z-linux-x64.tar.gz.sha256`.
 
 ## What it does
@@ -55,6 +56,7 @@ Press **F1** (or Ctrl+/) in the app for every keyboard shortcut.
 
 ```bash
 pavi-cli flights.parquet                                    # summary + first 10 rows
+pavi-cli --check-update                                     # or --update to install it
 pavi-cli flights.parquet -q -n 50 -c FL_DATE,DEP_DELAY
 pavi-cli flights.parquet --count --filter "DEP_DELAY > 60"
 pavi-cli flights.parquet --sort DEP_DELAY:desc --head 20
@@ -120,7 +122,8 @@ crates/
 ├── query/      # SQL → logical plan → physical plan → incremental execution
 ├── app/        # the desktop app: grid, inspector, SQL editor, charts, export, sessions
 ├── cli/        # pavi-cli
-└── bench/      # performance and cache measurements
+├── bench/      # performance and cache measurements
+└── update/     # updates from GitHub releases
 ```
 
 Dependencies point down only: app → query → runtime → parquet.

@@ -7,6 +7,7 @@ members = [
     "crates/query",
     "crates/app",
     "crates/bench",
+    "crates/update",
     "crates/cli",
 ]
 
@@ -22,6 +23,7 @@ rust-version = "1.99"
 parquet_reader = { path = "crates/parquet" }
 pavi_runtime = { path = "crates/runtime" }
 pavi_query = { path = "crates/query" }
+pavi_update = { path = "crates/update" }
 anyhow = "1"
 # No default features: the time comes from the standard library; crates add what they use.
 chrono = { version = "0.4", default-features = false }

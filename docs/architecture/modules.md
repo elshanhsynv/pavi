@@ -37,8 +37,9 @@ PAVI opens local Parquet files, or a folder of them as one table (ADR 0006), eac
 | `parquet_reader` → lib | library | Open file, metadata/statistics model, page/window reads with projection, filter evaluation & row-group pruning, in-memory sort, streaming aggregates, page cache, cell → string formatting | arrow-*, parquet, anyhow |
 | `pavi_runtime` → lib | library | Fixed worker pool; typed tasks (`OpenTask`, `PageTask`) with one bounded response channel each; cooperative cancellation; generation IDs | parquet_reader |
 | `pavi_query` → lib | library | SQL subset parser, `LogicalPlan` builder, `Planner` (flattens to `PhysicalPlan`), `QueryExecution` (incremental, blocking or polling) | parquet_reader, pavi_runtime, sqlparser |
-| `pavi` → bin `pavi` | GUI | eframe app, all UI, export, profiling, charts, session persistence | all three libs + eframe, egui_extras, rfd, serde(_json), chrono, parquet (writer) |
-| `cli` → bin `pavi-cli` | CLI | metadata + preview printer, row streaming, sort, row count, schema and statistics, `--sql` | `parquet_reader` + clap; `pavi_query` and `pavi_runtime` for `--sql` only (ADR 0011) |
+| `pavi_update` → lib | library | Check GitHub for a newer release, download, verify and replace the programs (ADR 0037) | parquet_reader, ureq, ring, zip, flate2, tar, serde_json |
+| `pavi` → bin `pavi` | GUI | eframe app, all UI, export, profiling, charts, session persistence | all three libs, pavi_update + eframe, egui_extras, rfd, serde(_json), chrono, parquet (writer) |
+| `cli` → bin `pavi-cli` | CLI | metadata + preview printer, row streaming, sort, row count, schema and statistics, `--sql` | `parquet_reader`, `pavi_update` + clap; `pavi_query` and `pavi_runtime` for `--sql` only (ADR 0011) |
 | `pavi_bench` → bin `pavi-bench` | tool | prints CSV-like timing/cache metrics for open, page reads, a scan query | all three libs |
 
 Direction is strictly downward: `app → query → runtime → parquet_reader`. No cycles. No library depends on the GUI.

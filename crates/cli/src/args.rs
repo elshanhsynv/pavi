@@ -37,8 +37,9 @@ const MAX_HELP_WIDTH: usize = 100;
     long_about,
     styles = STYLES,
     max_term_width = MAX_HELP_WIDTH,
-    // FILE is optional to clap only so --completions and --man run alone.
-    override_usage = "pavi-cli [OPTIONS] <FILE>\n       pavi-cli --completions <SHELL> | --man",
+    // FILE is optional to clap only so --completions, --man and the update
+    // options run alone.
+    override_usage = "pavi-cli [OPTIONS] <FILE>\n       pavi-cli --completions <SHELL> | --man | --check-update | --update",
     disable_help_flag = true,
     disable_version_flag = true,
     after_help = short_footer(),
@@ -54,7 +55,7 @@ pub struct Args {
     #[arg(
         value_name = "FILE",
         value_hint = ValueHint::AnyPath,
-        required_unless_present_any = ["completions", "man"]
+        required_unless_present_any = ["completions", "man", "check_update", "update"]
     )]
     pub file: Option<String>,
 
@@ -308,6 +309,18 @@ pub struct Args {
     /// Read it with man ./pavi-cli.1, or install it in a man1 folder on MANPATH.
     #[arg(long, exclusive = true, help_heading = "Help")]
     pub man: bool,
+
+    /// Ask GitHub whether a newer PAVI has been released
+    #[arg(long, exclusive = true, help_heading = "Updates")]
+    pub check_update: bool,
+
+    /// Download the newest release and install it in place of this one
+    ///
+    /// Replaces pavi-cli, and pavi when it is in the same folder, after
+    /// checking the download's SHA-256. Releases exist for Windows and Linux
+    /// on x64. Nothing contacts GitHub unless you give one of these options.
+    #[arg(long, exclusive = true, help_heading = "Updates")]
+    pub update: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]

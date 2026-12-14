@@ -27,6 +27,7 @@ crates/query    (pavi_query)      SQL subset → LogicalPlan → PhysicalPlan �
 crates/app      (pavi)            GUI: app.rs (PaviApp), ui/*.rs (impl PaviApp blocks), export, charts, session
 crates/cli      (cli)             command line: preview, stream, convert; parquet_reader, plus query + runtime for --sql (ADR 0011)
 crates/bench    (pavi_bench)      timing and cache metrics
+crates/update   (pavi_update)     updates from GitHub releases, for app and cli (ADR 0037)
 ```
 
 Dependencies point down only: app → query → runtime → parquet_reader.

@@ -73,6 +73,7 @@ Each budget is a named constant. Change it in one place and update this table.
 | Remote range cache (ADR 0008) | 256 MB per object; ranges over 128 MB are not kept | `remote::REMOTE_CACHE_BYTES`, `MAX_CACHED_RANGE_BYTES` |
 | Remote download (no range requests; CSV, JSON, Arrow) | 32 GiB | `remote::MAX_DOWNLOAD_BYTES` |
 | Arrow file metadata message / decompressed buffer | 64 MB / 1 GB | `convert::MAX_ARROW_MESSAGE_BYTES`, `MAX_ARROW_BUFFER_BYTES` |
+| Update (ADR 0037): release listing / checksum / archive / each program | 1 MB / 1 KB / 256 MB (held in memory) / 512 MB | `pavi_update::MAX_METADATA_BYTES`, `MAX_CHECKSUM_BYTES`, `MAX_ARCHIVE_BYTES`, `archive::MAX_PROGRAM_BYTES` |
 | JSON export nesting | 64 levels | `export::MAX_JSON_DEPTH` |
 | Join, side kept in memory (ADR 0009) | 1,000,000 rows / 256 MB after its filters | `join::MAX_JOIN_BUILD_ROWS`, `MAX_JOIN_BUILD_BYTES` |
 | Joined or subquery rows written to disk | 32 GiB per temporary table | `join::MAX_PREPARED_BYTES` |

@@ -699,7 +699,10 @@ fn encode_path(key: &str) -> String {
     encoded
 }
 
-fn agent() -> &'static ureq::Agent {
+/// The HTTPS client every request of PAVI goes through, updates included
+/// (ADR 0037): the system's certificates, timeouts and at most 5 redirects.
+/// Statuses are not errors; check them.
+pub fn http_agent() -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     AGENT.get_or_init(|| {
         // The operating system's certificate store (no bundled root list).
@@ -754,7 +757,7 @@ fn request(
                 region,
             } => sign_v4(target, credentials, region, &mut headers, SystemTime::now()),
         }
-        let mut builder = agent().get(&target.url);
+        let mut builder = http_agent().get(&target.url);
         if !target.follow_redirects {
             builder = builder.config().max_redirects(0).build();
         }
