@@ -621,6 +621,8 @@ pub const FILTER_SEEDS: &[&str] = &[
     "* contains me-1",
     "* contains \"2023-12\" OR id > 3",
     "(* contains RED AND score < 2) OR * contains é",
+    "point.x >= 3 AND point.label IS NOT NULL",
+    "point.label starts with p1 OR point.nope == 1 OR id.x == 2",
 ];
 
 pub const SQL_SEEDS: &[&str] = &[
@@ -671,6 +673,8 @@ pub const SQL_SEEDS: &[&str] = &[
     "SELECT id, score - LAG(score, 2, 0) OVER (ORDER BY id), LEAD(name) OVER (PARTITION BY active ORDER BY id) FROM dataset WHERE id > 1",
     "SELECT category, SUM(amount) OVER (PARTITION BY category), AVG(score) OVER (ORDER BY id ROWS BETWEEN 2 PRECEDING AND CURRENT ROW), MAX(day) OVER (ORDER BY ts ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) FROM dataset",
     "SELECT id FROM (SELECT id, COUNT(*) OVER (PARTITION BY category ORDER BY id) AS n FROM dataset) AS t WHERE n < 3",
+    "SELECT point.x * 2, UPPER(point.label), (point)['label'] FROM dataset WHERE point.x > 2 ORDER BY point.label DESC",
+    "SELECT d.point.label, COUNT(*), SUM(d.point.x) FROM dataset AS d GROUP BY d.point.label HAVING COUNT(*) > 0",
 ];
 
 /// One runtime shared by fuzz inputs that need the query engine. It is kept in a

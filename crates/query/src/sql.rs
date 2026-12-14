@@ -30,7 +30,7 @@ mod plan;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use parse::parse_column;
+pub(crate) use parse::{is_bare_name, parse_path};
 
 /// The tables a query can name: `dataset` (the tab running the query) and the
 /// other open tabs (ADR 0009).

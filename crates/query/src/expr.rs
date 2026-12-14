@@ -18,7 +18,7 @@ use sqlparser::ast::{
     UnaryOperator, Value,
 };
 
-use crate::sql::{SqlColumn, parse_column};
+use crate::sql::{SqlColumn, is_bare_name, parse_path};
 
 /// Nodes one calculation may have: a long or deeply nested expression in
 /// untrusted SQL is refused before it is walked any further.
@@ -189,6 +189,11 @@ pub enum Expr<C> {
         function: Function,
         args: Vec<Expr<C>>,
     },
+    /// `value.name`: a field of a struct value, null where the struct is.
+    Field {
+        expr: Box<Expr<C>>,
+        name: String,
+    },
 }
 
 impl<C> Expr<C> {
@@ -205,7 +210,8 @@ impl<C> Expr<C> {
             Self::Neg(expr)
             | Self::Not(expr)
             | Self::IsNull { expr, .. }
-            | Self::Cast { expr, .. } => expr.columns(columns),
+            | Self::Cast { expr, .. }
+            | Self::Field { expr, .. } => expr.columns(columns),
             Self::Binary { left, right, .. } => {
                 left.columns(columns);
                 right.columns(columns);
@@ -267,6 +273,10 @@ impl<C> Expr<C> {
                     .iter()
                     .map(|arg| arg.map_columns(map))
                     .collect::<Result<_>>()?,
+            },
+            Self::Field { expr, name } => Expr::Field {
+                expr: boxed(expr)?,
+                name: name.clone(),
             },
         })
     }
@@ -374,8 +384,13 @@ fn parse_node(
     };
     Ok(match expression {
         ast::Expr::Nested(inner) => return parse_node(inner, nodes, on_aggregate),
-        ast::Expr::Identifier(_) | ast::Expr::CompoundIdentifier(_) => {
-            Expr::Column(parse_column(expression)?)
+        ast::Expr::Identifier(_)
+        | ast::Expr::CompoundIdentifier(_)
+        | ast::Expr::CompoundFieldAccess { .. } => {
+            return named(expression, nodes, on_aggregate);
+        }
+        ast::Expr::Function(function) if is_bare_name(function) => {
+            return named(expression, nodes, on_aggregate);
         }
         ast::Expr::Value(value) => Expr::Literal(literal(&value.value, false)?),
         ast::Expr::UnaryOp {
@@ -664,6 +679,72 @@ fn function_form(expression: &ast::Expr) -> Result<(String, Vec<&ast::Expr>)> {
         }
         other => bail!("this calculation is not supported: {other}"),
     })
+}
+
+/// A column and the struct fields read below it (`payload.user`), or fields
+/// read from a value (`(value).field`, `value['field']`). Kept out of
+/// [`parse_node`], which recurses once per part.
+#[inline(never)]
+fn named(
+    expression: &ast::Expr,
+    nodes: &mut usize,
+    on_aggregate: &mut Option<AggregateHook<'_>>,
+) -> Result<Expr<SqlColumn>> {
+    match expression {
+        ast::Expr::CompoundFieldAccess { root, access_chain } => {
+            let root = parse_node(root, nodes, on_aggregate)?;
+            field_access(root, access_chain, nodes)
+        }
+        _ => field_path(expression, nodes),
+    }
+}
+
+fn field_path(expression: &ast::Expr, nodes: &mut usize) -> Result<Expr<SqlColumn>> {
+    let (column, fields) = parse_path(expression)?;
+    *nodes += fields.len();
+    if *nodes > MAX_EXPR_NODES {
+        bail!("a calculation has more than {MAX_EXPR_NODES} parts");
+    }
+    Ok(fields
+        .into_iter()
+        .fold(Expr::Column(column), |expr, name| Expr::Field {
+            expr: Box::new(expr),
+            name,
+        }))
+}
+
+/// `(value).field` and `value['field']`: struct fields read from `root`.
+fn field_access(
+    root: Expr<SqlColumn>,
+    access_chain: &[ast::AccessExpr],
+    nodes: &mut usize,
+) -> Result<Expr<SqlColumn>> {
+    let mut expr = root;
+    for access in access_chain {
+        let name = match access {
+            ast::AccessExpr::Dot(ast::Expr::Identifier(name)) => name.value.clone(),
+            ast::AccessExpr::Subscript(ast::Subscript::Index {
+                index:
+                    ast::Expr::Value(ast::ValueWithSpan {
+                        value: Value::SingleQuotedString(name),
+                        ..
+                    }),
+            }) => name.clone(),
+            _ => bail!(
+                "{access} can't be read: a struct's field is written value.field; list items \
+                 and map keys can't be read in SQL yet"
+            ),
+        };
+        *nodes += 1;
+        if *nodes > MAX_EXPR_NODES {
+            bail!("a calculation has more than {MAX_EXPR_NODES} parts");
+        }
+        expr = Expr::Field {
+            expr: Box::new(expr),
+            name,
+        };
+    }
+    Ok(expr)
 }
 
 fn literal(value: &Value, negative: bool) -> Result<Literal> {
@@ -1022,6 +1103,7 @@ impl Expr<usize> {
                     .collect::<Result<Vec<_>>>()?;
                 call_type(function, args, &types)?
             }
+            Self::Field { expr, name } => field_type(&expr.data_type(schema)?, name)?,
         })
     }
 
@@ -1111,8 +1193,28 @@ impl Expr<usize> {
                     .collect::<Result<Vec<_>>>()?;
                 call_function(*function, args, &values, &self.data_type(&schema)?, rows)?
             }
+            Self::Field { expr, name } => {
+                field_of(&expr.data_type(&schema)?, &expr.evaluate(batch)?, name)?
+            }
         })
     }
+}
+
+/// The type of a struct's field `name`. Kept out of [`Expr::data_type`],
+/// which recurses once per part.
+#[inline(never)]
+fn field_type(input: &DataType, name: &str) -> Result<DataType> {
+    Ok(parquet_reader::fields::struct_field(input, name)?
+        .1
+        .data_type()
+        .clone())
+}
+
+/// The values of a struct's field `name`. Kept out of [`Expr::evaluate`].
+#[inline(never)]
+fn field_of(input: &DataType, values: &ArrayRef, name: &str) -> Result<ArrayRef> {
+    let (index, _) = parquet_reader::fields::struct_field(input, name)?;
+    parquet_reader::fields::field_values(values.as_ref(), index)
 }
 
 /// The type a function gives for arguments of `types`, after checking them.
@@ -1936,13 +2038,22 @@ mod tests {
             ("price *", "Expected"),
             ("price qty", "ends before qty"),
             ("cost * 2", "there is no column cost"),
-            ("t.price", "without a table name"),
+            ("t.price", "there is no column t"),
+            ("price.cents", "only a struct has fields"),
             ("SUM(price)", "is an aggregate"),
             ("name * 2", "arithmetic needs numbers"),
         ] {
             let error = format!("{:#}", check(text, &schema).unwrap_err());
             assert!(error.contains(message), "{text}: {error}");
         }
+        // A formula reads a struct's field as `column.field`.
+        let address =
+            DataType::Struct(vec![arrow_schema::Field::new("zip", DataType::Utf8, true)].into());
+        let schema = Schema::new(vec![arrow_schema::Field::new("address", address, true)]);
+        assert_eq!(
+            check("LEFT(address.zip, 2)", &schema).unwrap(),
+            DataType::Utf8
+        );
     }
 
     #[test]

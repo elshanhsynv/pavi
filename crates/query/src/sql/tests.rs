@@ -1454,3 +1454,103 @@ fn reads_a_table_through_its_filter() {
     // Other tables are read whole.
     assert_eq!(rows("SELECT COUNT(*) FROM customers"), ["3"]);
 }
+
+/// Four events whose `payload` struct holds a user, a country and a `geo`
+/// struct; the third event's payload is null.
+fn events() -> (TempDir, Tables) {
+    use arrow_array::StructArray;
+    use arrow_schema::Fields;
+    let directory = TempDir::new().unwrap();
+    let path = directory.path().join("events.parquet");
+    let geo_fields = Fields::from(vec![Field::new("lat", DataType::Float64, true)]);
+    let geo = StructArray::new(
+        geo_fields.clone(),
+        vec![Arc::new(Float64Array::from(vec![40.4, 52.5, 0.0, 41.7]))],
+        None,
+    );
+    let payload_fields = Fields::from(vec![
+        Field::new("user", DataType::Utf8, true),
+        Field::new("country", DataType::Utf8, true),
+        Field::new("geo", DataType::Struct(geo_fields), true),
+    ]);
+    let payload = StructArray::new(
+        payload_fields,
+        vec![
+            Arc::new(StringArray::from(vec!["ann", "bo", "cy", "di"])),
+            Arc::new(StringArray::from(vec![
+                Some("AZ"),
+                Some("DE"),
+                Some("AZ"),
+                None,
+            ])),
+            Arc::new(geo),
+        ],
+        Some(vec![true, true, false, true].into()),
+    );
+    let batch = RecordBatch::try_from_iter(vec![
+        (
+            "id",
+            Arc::new(Int32Array::from(vec![1, 2, 3, 4])) as arrow_array::ArrayRef,
+        ),
+        ("payload", Arc::new(payload)),
+    ])
+    .unwrap();
+    let mut writer =
+        ArrowWriter::try_new(File::create(&path).unwrap(), batch.schema(), None).unwrap();
+    writer.write(&batch).unwrap();
+    writer.close().unwrap();
+    let source = Arc::new(ParquetSource::open(path).unwrap());
+    let tables = Tables::new(Arc::clone(&source)).with("events", source);
+    (directory, tables)
+}
+
+#[test]
+fn reads_struct_fields_anywhere_a_column_can_be_named() {
+    let (_directory, tables) = events();
+    let (names, rows) = run("SELECT id, payload.user FROM events", &tables).unwrap();
+    assert_eq!(names, ["id", "payload.user"]);
+    // A null struct makes its fields null.
+    assert_eq!(rows, ["1,ann", "2,bo", "3,null", "4,di"]);
+    let (_, rows) = run(
+        "SELECT id FROM events WHERE payload.country = 'AZ'",
+        &tables,
+    )
+    .unwrap();
+    assert_eq!(rows, ["1"]);
+    let (_, rows) = run(
+        "SELECT payload.country, COUNT(*) FROM events GROUP BY payload.country \
+         ORDER BY payload.country",
+        &tables,
+    )
+    .unwrap();
+    assert_eq!(rows, ["AZ,1", "DE,1", "null,2"]);
+    let (_, rows) = run(
+        "SELECT id FROM events ORDER BY payload.user DESC LIMIT 2",
+        &tables,
+    )
+    .unwrap();
+    assert_eq!(rows, ["4", "2"]);
+    // Deeper fields, after a table's alias; brackets and quotes read fields too.
+    let (_, rows) = run(
+        "SELECT e.payload.geo.lat, (payload).geo['lat'] AS lat FROM events AS e WHERE id = 2",
+        &tables,
+    )
+    .unwrap();
+    assert_eq!(rows, ["52.5,52.5"]);
+    // A table's name still comes first.
+    let (_, rows) = run("SELECT events.id FROM events WHERE id = 4", &tables).unwrap();
+    assert_eq!(rows, ["4"]);
+}
+
+#[test]
+fn explains_fields_that_cannot_be_read() {
+    let (_directory, tables) = events();
+    let error = |sql: &str| format!("{:#}", run(sql, &tables).unwrap_err());
+    let missing = error("SELECT payload.age FROM events");
+    assert!(missing.contains("no field age"), "{missing}");
+    assert!(missing.contains("user, country, geo"), "{missing}");
+    let plain = error("SELECT id.x FROM events");
+    assert!(plain.contains("only a struct has fields"), "{plain}");
+    let item = error("SELECT payload[1] FROM events");
+    assert!(item.contains("list items and map keys"), "{item}");
+}
