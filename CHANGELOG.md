@@ -7,6 +7,8 @@ matches the tag as the GitHub Release notes, so write entries for users.
 
 ## [Unreleased]
 
+## [0.9.6] - 2026-12-15
+
 ### Added
 - Update from inside PAVI: ☰ → Check for updates, or `pavi-cli --check-update` and `pavi-cli --update`. It downloads the newest release from GitHub, checks its SHA-256 and replaces `pavi` and `pavi-cli`. Nothing contacts GitHub unless you ask.
 - Filter, sort, group and calculate on the fields inside struct columns, as in Parquet from Spark or BigQuery and nested JSON objects. Write `payload.user_id == 42` in the filter box, or `SELECT payload.country, COUNT(*) FROM dataset GROUP BY payload.country` in SQL, at any depth (`payload.geo.lat`). In SQL, `t.payload.user_id`, `(payload).user_id` and `payload['user_id']` work too, and so does a formula in Add a column. A field of an empty (null) struct is null. When a query also reads a table called `payload`, `payload.user_id` still means that table's column. List items and map keys can't be read yet.
@@ -326,7 +328,8 @@ First tracked version.
 - Updated zstd to fix advisories reachable from crafted Parquet files; dependency checks with `cargo deny`.
 - Worker threads survive decoder panics; inputs are fuzzed.
 
-[Unreleased]: https://github.com/elshanhsynv/pavi/compare/v0.9.5...HEAD
+[Unreleased]: https://github.com/elshanhsynv/pavi/compare/v0.9.6...HEAD
+[0.9.6]: https://github.com/elshanhsynv/pavi/compare/v0.9.5...v0.9.6
 [0.9.5]: https://github.com/elshanhsynv/pavi/compare/v0.9.0...v0.9.5
 [0.9.0]: https://github.com/elshanhsynv/pavi/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/elshanhsynv/pavi/compare/v0.8.0...v0.8.1
