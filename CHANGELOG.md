@@ -7,6 +7,9 @@ matches the tag as the GitHub Release notes, so write entries for users.
 
 ## [Unreleased]
 
+### Fixed
+- A Parquet file whose footer gives a row group a negative number of rows is refused with a clear message when opened, instead of adding up a wrong row total (and panicking in debug builds).
+
 ## [0.9.6] - 2026-12-15
 
 ### Added

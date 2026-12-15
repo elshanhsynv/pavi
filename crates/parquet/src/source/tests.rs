@@ -188,6 +188,62 @@ fn decoder_panics_become_errors_and_stop_the_reader() {
     );
 }
 
+/// A footer whose row groups claim 5, -6 and 2 rows made the `parquet` reader overflow when it
+/// added them up (found by the `parquet_file` fuzz target). The check rejects it at open.
+#[test]
+fn rejects_row_groups_with_a_negative_or_overflowing_row_count() {
+    use parquet::file::metadata::ParquetMetaDataBuilder;
+
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("groups.parquet");
+    let schema = Arc::new(Schema::new(vec![Field::new("id", DataType::Int32, false)]));
+    let properties = WriterProperties::builder()
+        .set_max_row_group_row_count(Some(2))
+        .build();
+    let mut writer = ArrowWriter::try_new(
+        File::create(&path).unwrap(),
+        schema.clone(),
+        Some(properties),
+    )
+    .unwrap();
+    let values: ArrayRef = Arc::new(Int32Array::from(vec![1, 2, 3, 4, 5]));
+    writer
+        .write(&RecordBatch::try_new(schema, vec![values]).unwrap())
+        .unwrap();
+    writer.close().unwrap();
+    let loaded =
+        ArrowReaderMetadata::load(&File::open(&path).unwrap(), ArrowReaderOptions::new()).unwrap();
+    let original = loaded.metadata().clone();
+    assert_eq!(original.num_row_groups(), 3);
+    assert!(super::open::check_row_counts(&original).is_ok());
+
+    let with_counts = |counts: [i64; 3]| {
+        let groups = original
+            .row_groups()
+            .iter()
+            .zip(counts)
+            .map(|(group, rows)| {
+                group
+                    .clone()
+                    .into_builder()
+                    .set_num_rows(rows)
+                    .build()
+                    .unwrap()
+            })
+            .collect();
+        ParquetMetaDataBuilder::from(original.as_ref().clone())
+            .set_row_groups(groups)
+            .build()
+    };
+    let negative = super::open::check_row_counts(&with_counts([5, -6, 2])).unwrap_err();
+    assert!(
+        negative.to_string().contains("row group 1 claims -6 rows"),
+        "{negative}"
+    );
+    let overflow = super::open::check_row_counts(&with_counts([i64::MAX, 1, 0])).unwrap_err();
+    assert!(overflow.to_string().contains("more than"), "{overflow}");
+}
+
 /// Regression for a `parquet_file` fuzz crash: an embedded Arrow schema whose integer
 /// width is invalid ("Int type with bit width of 524288"). arrow-rs 59 panicked on it;
 /// 60 returns an error. Either way PAVI opens the file using the Parquet schema.

@@ -21,6 +21,26 @@ fn load_arrow_metadata(file: &Handle) -> Result<ArrowReaderMetadata> {
     }
 }
 
+/// Rejects a footer whose row groups cannot hold a real number of rows.
+///
+/// The `parquet` reader turns each row group's `num_rows` (a signed 64-bit field a file can set
+/// to anything) into a `usize` and adds them up, so a negative count wraps and the sum
+/// overflows: a panic in debug builds and a wrong total in release builds. (Found by the
+/// `parquet_file` fuzz target: row groups of 5, -6 and 2 rows.)
+pub(super) fn check_row_counts(metadata: &ParquetMetaData) -> Result<()> {
+    let mut total = 0_i64;
+    for (index, group) in metadata.row_groups().iter().enumerate() {
+        let rows = group.num_rows();
+        if rows < 0 {
+            bail!("row group {index} claims {rows} rows");
+        }
+        total = total
+            .checked_add(rows)
+            .with_context(|| format!("row groups claim more than {} rows", i64::MAX))?;
+    }
+    Ok(())
+}
+
 /// A file whose footer was read, before it becomes a [`SourceFile`].
 struct OpenedFile {
     location: Location,
@@ -48,6 +68,8 @@ fn open_file(location: Location, name: &Path) -> Result<OpenedFile> {
     crate::footer::check_footer(&file)
         .with_context(|| format!("read Parquet metadata from {}", name.display()))?;
     let arrow_metadata = load_arrow_metadata(&file)
+        .with_context(|| format!("read Parquet metadata from {}", name.display()))?;
+    check_row_counts(arrow_metadata.metadata())
         .with_context(|| format!("read Parquet metadata from {}", name.display()))?;
     Ok(OpenedFile {
         location,
