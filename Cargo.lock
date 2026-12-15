@@ -1085,7 +1085,7 @@ dependencies = [
 
 [[package]]
 name = "cli"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "anstream",
  "anstyle",
@@ -3298,7 +3298,7 @@ dependencies = [
 
 [[package]]
 name = "parquet_reader"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "anyhow",
  "arrow-array",
@@ -3325,7 +3325,7 @@ dependencies = [
 
 [[package]]
 name = "pavi"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "anyhow",
  "arrow-array",
@@ -3349,7 +3349,7 @@ dependencies = [
 
 [[package]]
 name = "pavi_bench"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "anyhow",
  "arrow-array",
@@ -3360,7 +3360,7 @@ dependencies = [
 
 [[package]]
 name = "pavi_query"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "anyhow",
  "arrow-arith",
@@ -3379,7 +3379,7 @@ dependencies = [
 
 [[package]]
 name = "pavi_runtime"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "anyhow",
  "arrow-array",
@@ -3391,7 +3391,7 @@ dependencies = [
 
 [[package]]
 name = "pavi_update"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "anyhow",
  "flate2",
