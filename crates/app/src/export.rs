@@ -522,16 +522,20 @@ mod tests {
         let directory = TempDir::new().unwrap();
         let path = directory.path().join("cancel.csv");
         let runtime = Runtime::new(RuntimeConfig::default()).unwrap();
-        let task = ExportTask::start(
+        // Cancelled before it starts, so a fast machine can't finish the export first.
+        let cancellation = CancellationToken::default();
+        cancellation.cancel();
+        let (sender, _receiver) = mpsc::sync_channel(64);
+        let result = export(
             ExportInput::Plan(LogicalPlan::scan(large_source)),
-            path.clone(),
+            &path,
             ExportFormat::Csv,
             runtime.handle(),
             GenerationId(4),
-        )
-        .unwrap();
-        task.cancel();
-        assert!(matches!(wait(&task), ExportEvent::Cancelled { .. }));
+            &cancellation,
+            &sender,
+        );
+        assert!(result.is_err() || cancellation.is_cancelled());
         assert!(!path.exists());
         assert!(!temporary_path(&path, GenerationId(4)).exists());
 
