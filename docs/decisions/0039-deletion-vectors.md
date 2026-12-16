@@ -19,4 +19,4 @@ With deletion vectors, a Delta `DELETE` or `UPDATE` doesn't rewrite a data file.
 ## Consequences
 - Tables with deletion vectors open. The Inspector and the CLI summary say how many rows were left out.
 - A filtered count of a row group with deleted rows is still taken from statistics when they prove that every row matches.
-- Column mapping is the next most common reason for a refusal.
+- Column mapping was the next most common reason for a refusal; it is read since [0040](0040-delta-column-mapping.md).

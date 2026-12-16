@@ -1,6 +1,6 @@
 # 0038. A Delta table's folder is read through its log
 
-- Status: accepted; deletion vectors are read since [0039](0039-deletion-vectors.md)
+- Status: accepted; deletion vectors are read since [0039](0039-deletion-vectors.md), column mapping since [0040](0040-delta-column-mapping.md)
 - Date: 2026-12-16
 - Amends: [0006](0006-folder-datasets.md) (a folder is every `.parquet` file below it)
 

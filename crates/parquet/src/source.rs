@@ -40,6 +40,7 @@ use crate::{
         self, MAX_DATASET_METADATA_BYTES, PartitionColumn, constant_array, partition_statistics,
     },
     deletion_vector::{DeletedRows, MAX_DELETED_ROWS_BYTES},
+    delta::Shape,
     filter::FilterExpr,
     metadata::ColumnStatistics,
     page::PAGE_LEN,
@@ -174,6 +175,9 @@ struct SourceFile {
     /// holding it; `None` when the file lacks it, so its rows read as null
     /// (ADR 0019).
     columns: Vec<Option<usize>>,
+    /// For each of the source's file columns, how this file's array becomes the
+    /// one a Delta table's log describes (ADR 0040), when it must change.
+    shapes: Vec<Option<Shape>>,
     /// For each of the source's file columns, the Parquet leaf column whose
     /// statistics, page index and bloom filter describe it; `None` when nested,
     /// missing, or stored as another type than the source's.

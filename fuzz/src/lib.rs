@@ -10,7 +10,7 @@ use std::{
 };
 
 use arrow_array::{
-    ArrayRef, BooleanArray, Date32Array, Decimal128Array, DictionaryArray, Float64Array,
+    Array, ArrayRef, BooleanArray, Date32Array, Decimal128Array, DictionaryArray, Float64Array,
     Int32Array, Int64Array, LargeStringArray, ListArray, RecordBatch, StringArray, StructArray,
     TimestampMillisecondArray, types::Int32Type,
 };
@@ -192,11 +192,25 @@ pub fn write_parquet(
     writer.close().expect("close parquet");
 }
 
-/// A one-column Parquet file, the data of the table that `delta_log` inputs describe.
+/// The data file of the table that `delta_log` inputs describe: a number (field ID 1)
+/// and a struct (2) with a number in it (3), so that logs can map its columns.
 pub fn small_parquet() -> Vec<u8> {
     let path = scratch_dir().join("small.parquet");
     let ids = Arc::new(Int64Array::from_iter_values(0..3)) as ArrayRef;
-    let batch = RecordBatch::try_from_iter([("id", ids)]).expect("small batch");
+    let field = |name: &str, id: i32, data_type: &DataType| {
+        Field::new(name, data_type.clone(), true)
+            .with_metadata([("PARQUET:field_id".to_owned(), id.to_string())])
+    };
+    let inner = StructArray::from(vec![(
+        Arc::new(field("c-3", 3, ids.data_type())),
+        ids.clone(),
+    )]);
+    let schema = Schema::new(vec![
+        field("id", 1, ids.data_type()),
+        field("c-2", 2, inner.data_type()),
+    ]);
+    let batch =
+        RecordBatch::try_new(Arc::new(schema), vec![ids, Arc::new(inner)]).expect("small batch");
     write_parquet(&path, &batch, Compression::UNCOMPRESSED, 16);
     std::fs::read(&path).expect("read small parquet")
 }
@@ -657,6 +671,22 @@ pub const DELTA_SEEDS: &[&str] = &[
         r#"{"add":{"path":"a.parquet","partitionValues":{"at":"2024-01-02 03:04:05"},"deletionVector":null}}"#,
         "\n",
         r#"{"sidecar":{"path":"../x.parquet"}}"#,
+    ),
+    concat!(
+        "0",
+        r#"{"protocol":{"minReaderVersion":2}}"#,
+        "\n",
+        r#"{"metaData":{"schemaString":"{\"fields\":[{\"name\":\"Order ID\",\"type\":\"long\",\"metadata\":{\"delta.columnMapping.id\":1,\"delta.columnMapping.physicalName\":\"id\"}},{\"name\":\"Place\",\"type\":{\"type\":\"struct\",\"fields\":[{\"name\":\"n\",\"type\":\"long\",\"metadata\":{\"delta.columnMapping.id\":3,\"delta.columnMapping.physicalName\":\"c-3\"}},{\"name\":\"added\",\"type\":\"string\",\"metadata\":{\"delta.columnMapping.id\":4,\"delta.columnMapping.physicalName\":\"c-4\"}}]},\"metadata\":{\"delta.columnMapping.id\":2,\"delta.columnMapping.physicalName\":\"c-2\"}},{\"name\":\"day\",\"type\":\"date\",\"metadata\":{\"delta.columnMapping.id\":5,\"delta.columnMapping.physicalName\":\"c-5\"}}]}","partitionColumns":["day"],"configuration":{"delta.columnMapping.mode":"name"}}}"#,
+        "\n",
+        r#"{"add":{"path":"a.parquet","partitionValues":{"c-5":"2024-01-02"}}}"#,
+    ),
+    concat!(
+        "0",
+        r#"{"protocol":{"minReaderVersion":2}}"#,
+        "\n",
+        r#"{"metaData":{"schemaString":"{\"fields\":[{\"name\":\"Order ID\",\"type\":\"long\",\"metadata\":{\"delta.columnMapping.id\":1,\"delta.columnMapping.physicalName\":\"id\"}},{\"name\":\"Place\",\"type\":{\"type\":\"struct\",\"fields\":[{\"name\":\"n\",\"type\":\"long\",\"metadata\":{\"delta.columnMapping.id\":3,\"delta.columnMapping.physicalName\":\"c-3\"}},{\"name\":\"added\",\"type\":\"string\",\"metadata\":{\"delta.columnMapping.id\":4,\"delta.columnMapping.physicalName\":\"c-4\"}}]},\"metadata\":{\"delta.columnMapping.id\":2,\"delta.columnMapping.physicalName\":\"c-2\"}},{\"name\":\"day\",\"type\":\"date\",\"metadata\":{\"delta.columnMapping.id\":5,\"delta.columnMapping.physicalName\":\"c-5\"}}]}","partitionColumns":["day"],"configuration":{"delta.columnMapping.mode":"id"}}}"#,
+        "\n",
+        r#"{"add":{"path":"a.parquet","partitionValues":{"c-5":"2024-01-02"}}}"#,
     ),
 ];
 

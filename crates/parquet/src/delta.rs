@@ -8,14 +8,14 @@
 //! mean, and that PAVI doesn't know, is refused rather than shown wrong.
 
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     io::Read,
     path::{Component, Path, PathBuf},
 };
 
 use anyhow::{Context, Result, anyhow, bail};
 use arrow_array::{Array, ArrayRef, RecordBatch, StructArray};
-use arrow_schema::{DataType, Field, Fields, TimeUnit};
+use arrow_schema::{DataType, Fields};
 use serde_json::Value;
 
 use crate::{
@@ -30,6 +30,11 @@ use crate::{
     source::{Cancelled, ParquetSource},
 };
 
+mod schema;
+
+pub(crate) use schema::{FileView, Shape, TableColumns};
+use schema::{Mapping, parse_fields};
+
 /// The folder that makes a folder a Delta table.
 pub(crate) const LOG_FOLDER: &str = "_delta_log";
 /// Text read from a table's log: its commits, and the parts of its checkpoint
@@ -38,8 +43,6 @@ pub const MAX_DELTA_LOG_BYTES: u64 = 256 * 1024 * 1024;
 /// Newest reader version of the Delta protocol: above it, the table was written
 /// for rules that did not exist when this was written.
 const MAX_READER_VERSION: i64 = 3;
-/// Nested levels of a column type in the log.
-const MAX_TYPE_DEPTH: usize = 32;
 
 /// A table's current state, from its log.
 #[derive(Debug)]
@@ -49,7 +52,7 @@ pub(crate) struct DeltaTable {
     pub(crate) files: Vec<FoundFile>,
     pub(crate) partition_columns: Vec<PartitionColumn>,
     /// The table's columns other than its partition columns, in its order.
-    pub(crate) columns: Vec<Field>,
+    pub(crate) columns: TableColumns,
     /// The log folder's time from just before it was listed: a commit changes it.
     pub(crate) log: FolderStamp,
 }
@@ -386,7 +389,7 @@ impl State {
         let table = self
             .table
             .ok_or_else(|| anyhow!("its log doesn't describe the table (no metaData action)"))?;
-        check_protocol(self.protocol.as_ref(), &table)?;
+        let mapping = check_protocol(self.protocol.as_ref(), &table)?;
         if self.files.is_empty() {
             bail!("the table is empty: version {version} holds no data files");
         }
@@ -399,7 +402,7 @@ impl State {
 
         let schema = text(&table, "schemaString")?;
         let schema = serde_json::from_str::<Value>(schema).context("read the table's schema")?;
-        let schema = struct_fields(&schema, 0).context("read the table's schema")?;
+        let schema = parse_fields(&schema, mapping, 0).context("read the table's schema")?;
         let names = match table.get("partitionColumns") {
             None | Some(Value::Null) => Vec::new(),
             Some(Value::Array(names)) => names
@@ -409,33 +412,37 @@ impl State {
                 .ok_or_else(|| anyhow!("a partition column's name is not text"))?,
             Some(_) => bail!("partitionColumns is not a list"),
         };
-        let partition_columns = names
+        // Each with its key in the log's partition values.
+        let partitions = names
             .iter()
             .map(|name| {
                 let field = schema
                     .iter()
-                    .find(|field| field.name() == name)
+                    .find(|field| &field.name == name)
                     .ok_or_else(|| anyhow!("its schema has no partition column {name}"))?;
-                Ok(PartitionColumn {
+                let column = PartitionColumn {
                     name: name.clone(),
-                    data_type: partition_type(field.data_type()),
-                })
+                    data_type: partition_type(&field.data_type()),
+                };
+                Ok((field.physical.clone(), column))
             })
             .collect::<Result<Vec<_>>>()?;
-        let columns = schema
-            .iter()
-            .filter(|field| !names.contains(field.name()))
-            .map(|field| field.as_ref().clone())
-            .collect();
+        let columns = TableColumns {
+            mapping,
+            columns: schema
+                .into_iter()
+                .filter(|field| !names.contains(&field.name))
+                .collect(),
+        };
 
         let mut files = self
             .files
             .into_iter()
             .map(|((path, _), mut file)| {
-                let partitions = partition_columns
+                let partitions = partitions
                     .iter()
-                    .map(|column| {
-                        let value = file.partitions.remove(&column.name).flatten();
+                    .map(|(key, column)| {
+                        let value = file.partitions.remove(key).flatten();
                         // A value that isn't of its column's type fails here, not
                         // in the middle of a read.
                         constant_array(&column.data_type, value.as_deref(), 1).with_context(
@@ -466,7 +473,7 @@ impl State {
         Ok(DeltaTable {
             version,
             files,
-            partition_columns,
+            partition_columns: partitions.into_iter().map(|(_, column)| column).collect(),
             columns,
             log,
         })
@@ -532,8 +539,9 @@ pub(crate) fn relative_path(path: &str) -> Result<PathBuf> {
     Ok(relative)
 }
 
-/// Refuses a table whose files can't be read as they are.
-fn check_protocol(protocol: Option<&Value>, table: &Value) -> Result<()> {
+/// Refuses a table that needs more than PAVI knows, and says how its files name
+/// their columns.
+fn check_protocol(protocol: Option<&Value>, table: &Value) -> Result<Mapping> {
     const KNOWN: &[&str] = &[
         "columnMapping",
         "deletionVectors",
@@ -559,13 +567,14 @@ fn check_protocol(protocol: Option<&Value>, table: &Value) -> Result<()> {
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .map(|feature| feature.as_str().unwrap_or("(unnamed)"));
+        .map(|feature| feature.as_str().unwrap_or("(unnamed)"))
+        .collect::<BTreeSet<_>>();
     let unknown = features
+        .iter()
+        .copied()
         .filter(|feature| !KNOWN.contains(feature))
-        .collect::<HashSet<_>>();
+        .collect::<Vec<_>>();
     if !unknown.is_empty() {
-        let mut unknown = unknown.into_iter().collect::<Vec<_>>();
-        unknown.sort_unstable();
         bail!(
             "it uses Delta features PAVI doesn't know: {}",
             unknown.join(", ")
@@ -576,91 +585,15 @@ fn check_protocol(protocol: Option<&Value>, table: &Value) -> Result<()> {
         .and_then(|configuration| configuration.get("delta.columnMapping.mode"))
         .and_then(Value::as_str)
         .unwrap_or("none");
-    if !mapping.eq_ignore_ascii_case("none") {
-        bail!(
-            "it uses column mapping (its files store columns under other names), which PAVI can't \
-             read yet"
-        );
+    // The property means nothing in a table whose protocol doesn't have it.
+    if version != 2 && !features.contains("columnMapping") {
+        return Ok(Mapping::None);
     }
-    Ok(())
-}
-
-/// The fields of a struct type as Delta writes it in JSON.
-fn struct_fields(schema: &Value, depth: usize) -> Result<Fields> {
-    schema
-        .get("fields")
-        .and_then(Value::as_array)
-        .ok_or_else(|| anyhow!("a struct has no fields"))?
-        .iter()
-        .map(|field| {
-            let name = text(field, "name")?;
-            let data_type = field
-                .get("type")
-                .ok_or_else(|| anyhow!("column {name} has no type"))?;
-            let data_type =
-                arrow_type(data_type, depth + 1).with_context(|| format!("column {name}"))?;
-            Ok(Field::new(name, data_type, true))
-        })
-        .collect::<Result<Vec<_>>>()
-        .map(Fields::from)
-}
-
-/// The Arrow type that holds a Delta type. Only a column no file has yet, and a
-/// partition column, are typed from the log; the files know their own types.
-fn arrow_type(data_type: &Value, depth: usize) -> Result<DataType> {
-    if depth > MAX_TYPE_DEPTH {
-        bail!("its type is more than {MAX_TYPE_DEPTH} levels deep");
-    }
-    if let Some(name) = data_type.as_str() {
-        return primitive_type(name).ok_or_else(|| anyhow!("unknown type {name}"));
-    }
-    let nested = |name: &str| {
-        let inner = data_type
-            .get(name)
-            .ok_or_else(|| anyhow!("its type has no {name}"))?;
-        arrow_type(inner, depth + 1)
-    };
-    Ok(match text(data_type, "type")? {
-        "struct" => DataType::Struct(struct_fields(data_type, depth)?),
-        "array" => DataType::new_list(nested("elementType")?, true),
-        "map" => {
-            let entries = Fields::from(vec![
-                Field::new("key", nested("keyType")?, false),
-                Field::new("value", nested("valueType")?, true),
-            ]);
-            let entries = Field::new("key_value", DataType::Struct(entries), false);
-            DataType::Map(std::sync::Arc::new(entries), false)
-        }
-        other => bail!("unknown type {other}"),
-    })
-}
-
-fn primitive_type(name: &str) -> Option<DataType> {
-    Some(match name {
-        "string" => DataType::Utf8,
-        "long" => DataType::Int64,
-        "integer" => DataType::Int32,
-        "short" => DataType::Int16,
-        "byte" => DataType::Int8,
-        "float" => DataType::Float32,
-        "double" => DataType::Float64,
-        "boolean" => DataType::Boolean,
-        "binary" => DataType::Binary,
-        "date" => DataType::Date32,
-        "timestamp" => DataType::Timestamp(TimeUnit::Microsecond, Some("UTC".into())),
-        "timestamp_ntz" => DataType::Timestamp(TimeUnit::Microsecond, None),
-        // `decimal(precision,scale)`.
-        _ => {
-            let (precision, scale) = name
-                .strip_prefix("decimal(")?
-                .strip_suffix(')')?
-                .split_once(',')?;
-            let precision = precision.trim().parse::<u8>().ok()?;
-            let scale = scale.trim().parse::<i8>().ok()?;
-            let fits = (1..=38).contains(&precision)
-                && u8::try_from(scale).is_ok_and(|scale| scale <= precision);
-            fits.then_some(DataType::Decimal128(precision, scale))?
-        }
+    Ok(match mapping.to_ascii_lowercase().as_str() {
+        "none" => Mapping::None,
+        "name" => Mapping::Name,
+        "id" => Mapping::Id,
+        _ => bail!("it maps its columns in a way PAVI doesn't know ({mapping})"),
     })
 }
 
@@ -685,12 +618,12 @@ mod tests {
     use std::{fs::File, sync::Arc};
 
     use arrow_array::Int32Array;
-    use arrow_schema::Schema;
+    use arrow_schema::{Field, Schema};
     use parquet::arrow::ArrowWriter;
     use serde_json::json;
     use tempfile::TempDir;
 
-    use super::*;
+    use super::{schema::primitive_type, *};
     use crate::FilterExpr;
 
     const PROTOCOL: &str = r#"{"protocol":{"minReaderVersion":1,"minWriterVersion":2}}"#;
@@ -928,10 +861,6 @@ mod tests {
             (
                 vec![remove("day=2024-01-01/new.parquet"), deleted.to_string()],
                 "read the deletion vector of day=2024-01-01/new.parquet",
-            ),
-            (
-                vec![metadata(json!({"delta.columnMapping.mode": "name"}))],
-                "column mapping",
             ),
             (
                 vec![features(json!(["v2Checkpoint", "catalogManaged"]))],
