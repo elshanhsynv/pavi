@@ -60,6 +60,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "delta_log"
+path = "fuzz_targets/delta_log.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "seeds"
 path = "src/bin/seeds.rs"
 test = false

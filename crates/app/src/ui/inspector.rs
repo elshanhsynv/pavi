@@ -263,6 +263,9 @@ impl PaviApp {
                     .unwrap_or_default()
             });
             if folder {
+                if let Some(version) = dataset.source.delta_version() {
+                    widgets::detail(ui, "Delta version", theme::number(version));
+                }
                 widgets::detail(
                     ui,
                     "Files",

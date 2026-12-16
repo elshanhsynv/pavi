@@ -782,6 +782,9 @@ fn to_usize(value: u64) -> anyhow::Result<usize> {
 
 fn print_summary(parquet: &ParquetSource, out: &mut impl Write) -> io::Result<()> {
     if parquet.is_folder() {
+        if let Some(version) = parquet.delta_version() {
+            writeln!(out, "Delta table version: {version}")?;
+        }
         writeln!(out, "Files: {}", parquet.file_count())?;
         let partitions = parquet.partition_column_names();
         if !partitions.is_empty() {

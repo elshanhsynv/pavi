@@ -4,15 +4,20 @@
 //! order is stable. Folders named `key=value` (Hive-style partitions, as Spark,
 //! DuckDB, Polars and pyarrow write them) become extra columns holding that
 //! value for every row below them.
+//!
+//! A Delta table's folder is read through its log instead (`delta`): its files
+//! alone don't say which of them the table still holds.
 
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use arrow_array::{ArrayRef, Int64Array, StringArray, new_null_array};
+use arrow_array::types::Date32Type;
+use arrow_array::{ArrayRef, Int64Array, StringArray, UInt32Array, new_null_array};
+use arrow_cast::{CastOptions, cast_with_options, parse::Parser};
 use arrow_schema::{DataType, Field, Schema};
 use parquet::{data_type::ByteArray, file::statistics::Statistics};
 
-use crate::{change::FolderStamp, source::Cancelled};
+use crate::{change::FolderStamp, delta, source::Cancelled};
 
 /// Parquet files one folder dataset may hold. Each file's footer stays in memory.
 pub const MAX_DATASET_FILES: usize = 4_096;
@@ -46,13 +51,15 @@ pub(crate) struct Listing {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct PartitionColumn {
     pub(crate) name: String,
-    /// `Int64` when every value is a plain integer, otherwise `Utf8`.
+    /// `Int64` when every value is a plain integer, otherwise `Utf8`; in a Delta
+    /// table, the type its log gives.
     pub(crate) data_type: DataType,
 }
 
 /// Finds the Parquet files under `root`, in name order. Names starting with `.`
 /// or `_` (`_SUCCESS`, `_delta_log`, hidden files) are skipped. Every file must
-/// sit under the same partition keys, in the same order.
+/// sit under the same partition keys, in the same order. A table inside `root`
+/// that keeps its own list of files is refused ([`check_not_table`]).
 pub(crate) fn find_files(root: &Path, cancelled: &dyn Fn() -> bool) -> Result<Listing> {
     let mut listing = Listing {
         files: Vec::new(),
@@ -128,6 +135,7 @@ fn walk(
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
+        check_not_table(folder, &name, &path)?;
         if name.starts_with('.') || name.starts_with('_') {
             continue;
         }
@@ -157,9 +165,41 @@ fn walk(
     Ok(())
 }
 
+/// Refuses `folder` when its entry `name` shows it to be a Delta or Iceberg table:
+/// such a folder also keeps files with rows the table no longer holds, and only
+/// its metadata says which. (A Delta table opened itself never gets here.)
+fn check_not_table(folder: &Path, name: &str, path: &Path) -> Result<()> {
+    if name == delta::LOG_FOLDER && path.is_dir() {
+        bail!(
+            "{} is a Delta table; open that folder itself to read the rows it holds now",
+            folder.display()
+        );
+    }
+    if name == "metadata" && path.is_dir() {
+        let described = std::fs::read_dir(path)
+            .with_context(|| format!("list folder {}", path.display()))?
+            .take(MAX_FOLDER_ENTRIES)
+            .filter_map(Result::ok)
+            .any(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .ends_with(".metadata.json")
+            });
+        if described {
+            bail!(
+                "{} is an Iceberg table, which PAVI can't read yet: its folder can also hold \
+                 files with rows the table no longer has. Its Parquet files open one at a time",
+                folder.display()
+            );
+        }
+    }
+    Ok(())
+}
+
 /// `key=value` → the key and value, percent-decoded; Hive's null marker and an
 /// empty value are `None`. Other folder names are not partitions.
-fn parse_partition(name: &str) -> Option<(String, Option<String>)> {
+pub(crate) fn parse_partition(name: &str) -> Option<(String, Option<String>)> {
     let (key, value) = name.split_once('=')?;
     let key = percent_decode(key);
     if key.trim().is_empty() {
@@ -171,7 +211,7 @@ fn parse_partition(name: &str) -> Option<(String, Option<String>)> {
 }
 
 /// Decodes `%XX` escapes; anything else is kept as written.
-fn percent_decode(text: &str) -> String {
+pub(crate) fn percent_decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut decoded = Vec::with_capacity(bytes.len());
     let mut index = 0;
@@ -325,9 +365,19 @@ pub(crate) fn constant_array(
                 .with_context(|| format!("partition value {text} is not an integer"))?;
             std::sync::Arc::new(Int64Array::from_value(value, rows))
         }
-        (_, Some(text)) => std::sync::Arc::new(StringArray::from_iter_values(std::iter::repeat_n(
-            text, rows,
-        ))),
+        (DataType::Utf8, Some(text)) => std::sync::Arc::new(StringArray::from_iter_values(
+            std::iter::repeat_n(text, rows),
+        )),
+        // A Delta table's log types its partition columns.
+        (_, Some(text)) => {
+            let options = CastOptions {
+                safe: false,
+                ..CastOptions::default()
+            };
+            let value = cast_with_options(&StringArray::from(vec![text]), data_type, &options)
+                .with_context(|| format!("partition value {text} is not a {data_type}"))?;
+            arrow_select::take::take(&value, &UInt32Array::from_value(0, rows), None)?
+        }
     })
 }
 
@@ -344,10 +394,16 @@ pub(crate) fn partition_statistics(
             Statistics::int64(value, value, Some(1), Some(0), false)
         }
         (DataType::Int64, None) => Statistics::int64(None, None, Some(0), Some(rows), false),
-        (_, Some(text)) => {
+        (DataType::Date32, Some(text)) => {
+            let value = Date32Type::parse(text);
+            Statistics::int32(value, value, Some(1), Some(0), false)
+        }
+        (DataType::Utf8, Some(text)) => {
             let value = Some(ByteArray::from(text));
             Statistics::byte_array(value.clone(), value, Some(1), Some(0), false)
         }
+        // No range, so a filter on it reads the rows.
+        (_, Some(_)) => Statistics::int64(None, None, Some(1), Some(0), false),
         (_, None) => Statistics::byte_array(None, None, Some(0), Some(rows), false),
     }
 }
@@ -420,7 +476,7 @@ mod tests {
             "year=2023/month=12/part.PARQUET",
             "year=2023/month=12/_SUCCESS",
             "year=2023/month=12/notes.txt",
-            "_delta_log/x.parquet",
+            "_temporary/x.parquet",
             ".hidden/y.parquet",
         ] {
             let path = root.join(path);

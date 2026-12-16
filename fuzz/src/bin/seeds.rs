@@ -30,5 +30,12 @@ fn main() {
             text.as_bytes(),
         );
     }
+    for (index, text) in pavi_fuzz::DELTA_SEEDS.iter().enumerate() {
+        write(
+            &corpus.join("delta_log"),
+            &format!("seed-{index}"),
+            text.as_bytes(),
+        );
+    }
     println!("seeds written to {}", corpus.display());
 }

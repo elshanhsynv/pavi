@@ -627,7 +627,7 @@ impl ParquetSource {
 
     /// `false` only when the row group's statistics, or its bloom filters,
     /// prove no row can pass `filter`.
-    pub(super) fn row_group_might_match(
+    pub(crate) fn row_group_might_match(
         &self,
         filter: &FilterExpr,
         row_group: &RowGroupInfo,

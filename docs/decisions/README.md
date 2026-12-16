@@ -63,3 +63,4 @@ What gets easier, what gets harder, what we must keep doing because of this.
 | [0035](0035-group-by-in-chunks.md) | Aggregates are read in chunks of row groups on all workers but two and merged in file order, so groups keep their order; MEDIAN and the quantiles stay on one worker |
 | [0036](0036-struct-fields.md) | `column.field` reads a struct's field in filters and SQL; a table name or alias wins in `a.b`; tests on fields never use statistics |
 | [0037](0037-updates-from-github-releases.md) | PAVI updates itself from GitHub releases, only when asked, after checking the SHA-256 |
+| [0038](0038-delta-tables.md) | A Delta table's folder is read through its log, as its newest version; features that would show wrong rows, and Iceberg tables, are refused |

@@ -2,6 +2,7 @@
 //! converted CSV, JSON, Arrow and Excel files.
 
 use super::*;
+use crate::delta;
 
 /// Loads the footer and the Arrow schema.
 ///
@@ -80,12 +81,77 @@ fn open_file(location: Location, name: &Path) -> Result<OpenedFile> {
     })
 }
 
+/// The files a folder holds as one table, and what the folder says about them.
+struct FolderFiles {
+    files: Vec<dataset::FoundFile>,
+    partition_columns: Vec<PartitionColumn>,
+    /// A Delta table's columns in its order; empty for other folders.
+    columns: Vec<Field>,
+    watched: Vec<FolderStamp>,
+    delta_version: Option<u64>,
+}
+
+impl FolderFiles {
+    fn find(path: &Path, cancelled: &dyn Fn() -> bool) -> Result<Self> {
+        if path.join(delta::LOG_FOLDER).is_dir() {
+            let table = delta::read_table(path, cancelled)?;
+            return Ok(Self {
+                files: table.files,
+                partition_columns: table.partition_columns,
+                columns: table.columns,
+                watched: vec![table.log],
+                delta_version: Some(table.version),
+            });
+        }
+        if let Some(table) = delta::table_above(path) {
+            bail!(
+                "{} is one partition of the Delta table {}; open the table and filter it",
+                path.display(),
+                table.display()
+            );
+        }
+        let listing = dataset::find_files(path, cancelled)?;
+        Ok(Self {
+            partition_columns: dataset::partition_columns(&listing.files),
+            files: listing.files,
+            columns: Vec::new(),
+            watched: listing.folders,
+            delta_version: None,
+        })
+    }
+}
+
+/// [`dataset::merge_columns`] with a table's own columns first. The files know how
+/// their columns are stored, so a column some file has takes its type from there.
+fn merge_table_columns(
+    table_columns: &[Field],
+    files: &[(String, Schema)],
+) -> Result<dataset::MergedColumns> {
+    let fields = table_columns
+        .iter()
+        .map(|column| {
+            files
+                .iter()
+                .find_map(|(_, schema)| schema.field_with_name(column.name()).ok())
+                .unwrap_or(column)
+                .clone()
+        })
+        .collect::<Vec<_>>();
+    let mut all = Vec::with_capacity(files.len() + 1);
+    all.push(("the table's other files".to_owned(), Schema::new(fields)));
+    all.extend_from_slice(files);
+    let mut merged = dataset::merge_columns(&all)?;
+    merged.file_columns.remove(0);
+    Ok(merged)
+}
+
 /// Remote downloads go in `<temp>/pavi-download-<pid>-<n>/`.
 const DOWNLOAD_PREFIX: &str = "pavi-download-";
 
 impl ParquetSource {
     /// Opens a Parquet file, a CSV, JSON or Arrow file (read into a temporary
-    /// Parquet file, ADR 0007), or every Parquet file in a folder as one table.
+    /// Parquet file, ADR 0007), or every Parquet file in a folder as one table; of
+    /// a Delta table, the files it holds now (ADR 0038).
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         Self::open_cancellable(path, &|_| false)
     }
@@ -163,14 +229,13 @@ impl ParquetSource {
         }
         if !file_info.is_dir {
             let opened = open_file(Location::Local(path.clone()), &path)?;
-            let mut source = Self::from_files(path, file_info, vec![opened], Vec::new())?;
+            let mut source = Self::from_files(path, file_info, vec![opened], Vec::new(), &[])?;
             source.watch = Watch::Files(Vec::new());
             return Ok(source);
         }
-        let listing = dataset::find_files(&path, &|| checkpoint(0.0))?;
-        let found = listing.files;
+        let folder = FolderFiles::find(&path, &|| checkpoint(0.0))?;
+        let found = folder.files;
         let file_count = found.len().max(1);
-        let partition_columns = dataset::partition_columns(&found);
         let mut files = Vec::with_capacity(found.len());
         let mut metadata_bytes = 0_usize;
         for (index, file) in found.into_iter().enumerate() {
@@ -194,8 +259,15 @@ impl ParquetSource {
                 .collect();
             files.push(opened);
         }
-        let mut source = Self::from_files(path, file_info, files, partition_columns)?;
-        source.watch = Watch::Files(listing.folders);
+        let mut source = Self::from_files(
+            path,
+            file_info,
+            files,
+            folder.partition_columns,
+            &folder.columns,
+        )?;
+        source.watch = Watch::Files(folder.watched);
+        source.delta_version = folder.delta_version;
         Ok(source)
     }
 
@@ -219,7 +291,7 @@ impl ParquetSource {
         } else {
             Watch::Original(FileStamp::new(file_info.len, file_info.modified))
         };
-        let mut source = Self::from_files(path, file_info, vec![opened], Vec::new())?;
+        let mut source = Self::from_files(path, file_info, vec![opened], Vec::new(), &[])?;
         source.watch = watch;
         source.compression = format.name().to_string();
         source.format = format;
@@ -235,7 +307,7 @@ impl ParquetSource {
         );
         let path = PathBuf::from(name);
         let opened = open_file(Location::Local(file), &path)?;
-        let mut source = Self::from_files(path, file_info, vec![opened], Vec::new())?;
+        let mut source = Self::from_files(path, file_info, vec![opened], Vec::new(), &[])?;
         source.temporary = Some(folder);
         Ok(source)
     }
@@ -263,7 +335,7 @@ impl ParquetSource {
         let format = format.unwrap_or_else(|| FileFormat::from_path(&path));
         if format == FileFormat::Parquet && object.supports_ranges() {
             let opened = open_file(Location::Remote(object), &path)?;
-            return Self::from_files(path, file_info, vec![opened], Vec::new());
+            return Self::from_files(path, file_info, vec![opened], Vec::new(), &[]);
         }
         let folder = TempFolder::create(DOWNLOAD_PREFIX)?;
         let name = remote::path_part(&path)
@@ -284,18 +356,21 @@ impl ParquetSource {
             .download(&downloaded, checkpoint)
             .with_context(|| format!("download {}", redact(&url)))?;
         let opened = open_file(Location::Local(downloaded), &path)?;
-        let mut source = Self::from_files(path, file_info, vec![opened], Vec::new())?;
+        let mut source = Self::from_files(path, file_info, vec![opened], Vec::new(), &[])?;
         source.temporary = Some(folder);
         Ok(source)
     }
 
     /// Builds the source from opened files; a folder's files may have different
-    /// columns, merged as ADR 0019 describes.
+    /// columns, merged as ADR 0019 describes. `table_columns` are the columns a
+    /// Delta table's log lists (else empty): they come first, in that order, and
+    /// one that no file has yet is null in every row.
     fn from_files(
         path: PathBuf,
         file_info: FileInfo,
         opened: Vec<OpenedFile>,
         partition_columns: Vec<PartitionColumn>,
+        table_columns: &[Field],
     ) -> Result<Self> {
         let Some(first) = opened.first() else {
             bail!("{} holds no Parquet files", path.display());
@@ -321,7 +396,11 @@ impl ParquetSource {
             .collect::<Vec<_>>();
         // Files of a folder may differ: their columns are merged by name and
         // widened (ADR 0019).
-        let merged = dataset::merge_columns(&own_schemas)?;
+        let merged = if table_columns.is_empty() {
+            dataset::merge_columns(&own_schemas)?
+        } else {
+            merge_table_columns(table_columns, &own_schemas)?
+        };
         let mut fields = merged.fields;
         let file_columns = fields.len();
         // A partition key the files also store as a column (Polars writes both) is
@@ -475,6 +554,7 @@ impl ParquetSource {
             converted: None,
             temporary: None,
             watch: Watch::Nothing,
+            delta_version: None,
         })
     }
 }

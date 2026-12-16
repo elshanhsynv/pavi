@@ -7,7 +7,14 @@ matches the tag as the GitHub Release notes, so write entries for users.
 
 ## [Unreleased]
 
+### Added
+- Open a Delta Lake table by its folder. PAVI reads the table's log and shows its newest version, with the partition columns as the dates, numbers or text the table says they are. The Inspector and `pavi-cli` show the version, and PAVI offers a reload when a new one is committed. Tables that use deletion vectors, column mapping or files outside their folder can't be read yet, and say so.
+
+### Changed
+- An Iceberg table's folder is refused with a message, because it can also hold files with rows the table no longer has. Its Parquet files still open one at a time.
+
 ### Fixed
+- A Delta table's folder no longer shows deleted and outdated rows: every Parquet file in it used to be read, including those the table had replaced. Opening one partition folder of a Delta table, or a folder with a Delta table inside, now points to the table.
 - A Parquet file whose footer gives a row group a negative number of rows is refused with a clear message when opened, instead of adding up a wrong row total (and panicking in debug builds).
 
 ## [0.9.6] - 2026-12-15

@@ -59,6 +59,7 @@ crates/parquet/src/            (parquet_reader)
 │   ├── group.rs    read_aggregated, GroupCollector/Accumulator/Scalar, group keys, output arrays
 │   └── tests.rs    the source's unit tests
 ├── dataset.rs      folder datasets (ADR 0006): find the files (and the folders searched, with their times), merge their columns (ADR 0019), `key=value` partition columns, their values and statistics
+├── delta.rs        Delta tables (ADR 0038): replay `_delta_log` (checkpoints, commits) into the table's current files, columns and partition types; refuse features PAVI can't read
 ├── convert.rs      FileFormat; CSV, JSON and Arrow files read into a temporary Parquet file (ADR 0007); ImportOptions, ImportReport, the retyping second pass (ADR 0020)
 ├── excel.rs        Excel and OpenDocument workbooks read a sheet at a time into Parquet (calamine; size checks, column kinds, two passes) (ADR 0021)
 ├── encoding.rs     TextEncoding (detect, parse), Decoded: CSV and JSON text in UTF-16 or Windows-1252 decoded to UTF-8 (ADR 0020)

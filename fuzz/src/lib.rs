@@ -192,6 +192,15 @@ pub fn write_parquet(
     writer.close().expect("close parquet");
 }
 
+/// A one-column Parquet file, the data of the table that `delta_log` inputs describe.
+pub fn small_parquet() -> Vec<u8> {
+    let path = scratch_dir().join("small.parquet");
+    let ids = Arc::new(Int64Array::from_iter_values(0..3)) as ArrayRef;
+    let batch = RecordBatch::try_from_iter([("id", ids)]).expect("small batch");
+    write_parquet(&path, &batch, Compression::UNCOMPRESSED, 16);
+    std::fs::read(&path).expect("read small parquet")
+}
+
 /// The source that SQL and filter inputs run against, opened once per process.
 pub fn fixture_source() -> Arc<ParquetSource> {
     static SOURCE: OnceLock<Arc<ParquetSource>> = OnceLock::new();
@@ -623,6 +632,32 @@ pub const FILTER_SEEDS: &[&str] = &[
     "(* contains RED AND score < 2) OR * contains é",
     "point.x >= 3 AND point.label IS NOT NULL",
     "point.label starts with p1 OR point.nope == 1 OR id.x == 2",
+];
+
+/// Logs of a Delta table, after the byte that picks a commit (`0`) or a checkpoint (`1`).
+pub const DELTA_SEEDS: &[&str] = &[
+    concat!(
+        "0",
+        r#"{"protocol":{"minReaderVersion":3,"readerFeatures":["deletionVectors","timestampNtz"]}}"#,
+        "\n",
+        r#"{"metaData":{"schemaString":"{\"type\":\"struct\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"},{\"name\":\"day\",\"type\":\"date\"},{\"name\":\"tags\",\"type\":{\"type\":\"map\",\"keyType\":\"string\",\"valueType\":{\"type\":\"array\",\"elementType\":\"decimal(10,2)\"}}}]}","partitionColumns":["day"],"configuration":{"delta.columnMapping.mode":"none"}}}"#,
+        "\n",
+        r#"{"add":{"path":"b%20c.parquet","partitionValues":{"day":null}}}"#,
+        "\n",
+        r#"{"add":{"path":"a.parquet","partitionValues":{"day":"2024-01-02"}}}"#,
+        "\n",
+        r#"{"remove":{"path":"b c.parquet"}}"#,
+    ),
+    concat!(
+        "1",
+        r#"{"protocol":{"minReaderVersion":1}}"#,
+        "\n",
+        r#"{"metaData":{"schemaString":"{\"fields\":[{\"name\":\"at\",\"type\":\"timestamp\"}]}","partitionColumns":["at"]}}"#,
+        "\n",
+        r#"{"add":{"path":"a.parquet","partitionValues":{"at":"2024-01-02 03:04:05"},"deletionVector":null}}"#,
+        "\n",
+        r#"{"sidecar":{"path":"../x.parquet"}}"#,
+    ),
 ];
 
 pub const SQL_SEEDS: &[&str] = &[
