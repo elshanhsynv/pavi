@@ -266,6 +266,10 @@ impl PaviApp {
                 if let Some(version) = dataset.source.delta_version() {
                     widgets::detail(ui, "Delta version", theme::number(version));
                 }
+                let deleted = dataset.source.deleted_rows();
+                if deleted > 0 {
+                    widgets::detail(ui, "Deleted rows", theme::number(deleted));
+                }
                 widgets::detail(
                     ui,
                     "Files",

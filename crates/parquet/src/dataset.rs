@@ -17,7 +17,7 @@ use arrow_cast::{CastOptions, cast_with_options, parse::Parser};
 use arrow_schema::{DataType, Field, Schema};
 use parquet::{data_type::ByteArray, file::statistics::Statistics};
 
-use crate::{change::FolderStamp, delta, source::Cancelled};
+use crate::{change::FolderStamp, deletion_vector::DeletionVector, delta, source::Cancelled};
 
 /// Parquet files one folder dataset may hold. Each file's footer stays in memory.
 pub const MAX_DATASET_FILES: usize = 4_096;
@@ -37,6 +37,8 @@ const HIVE_NULL: &str = "__HIVE_DEFAULT_PARTITION__";
 pub(crate) struct FoundFile {
     pub(crate) path: PathBuf,
     pub(crate) partitions: Vec<(String, Option<String>)>,
+    /// The rows of it that a Delta table no longer holds (ADR 0039).
+    pub(crate) deletion_vector: Option<DeletionVector>,
 }
 
 /// What a dataset folder holds: its Parquet files, and every folder searched,
@@ -159,6 +161,7 @@ fn walk(
             listing.files.push(FoundFile {
                 path,
                 partitions: partitions.to_vec(),
+                deletion_vector: None,
             });
         }
     }
@@ -443,6 +446,7 @@ mod tests {
                 .zip(values)
                 .map(|(key, value)| (key.to_string(), value.map(str::to_string)))
                 .collect(),
+            deletion_vector: None,
         };
         let files = vec![
             file(&[Some("2023"), Some("1")]),

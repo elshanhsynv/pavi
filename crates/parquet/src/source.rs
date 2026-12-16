@@ -39,6 +39,7 @@ use crate::{
     dataset::{
         self, MAX_DATASET_METADATA_BYTES, PartitionColumn, constant_array, partition_statistics,
     },
+    deletion_vector::{DeletedRows, MAX_DELETED_ROWS_BYTES},
     filter::FilterExpr,
     metadata::ColumnStatistics,
     page::PAGE_LEN,
@@ -183,6 +184,17 @@ struct SourceFile {
     partition_values: Vec<Option<String>>,
     /// Per row group of this file, statistics of each partition column.
     partition_statistics: Vec<Vec<Statistics>>,
+    deletions: Option<Deletions>,
+}
+
+/// The rows of a file that its Delta table no longer holds (ADR 0039). They are
+/// left out below everything else: a source's rows, and its row groups' counts,
+/// are the live ones. Only [`SourceFile::selection`] and [`SourceFile::live_row`]
+/// know how the two numberings fit.
+struct Deletions {
+    rows: DeletedRows,
+    /// The file's row that each row group starts at.
+    group_starts: Vec<u64>,
 }
 
 /// A Parquet file, or a folder of Parquet files read as one table (ADR 0006).
@@ -300,6 +312,16 @@ impl ParquetSource {
     /// anything else.
     pub fn delta_version(&self) -> Option<u64> {
         self.delta_version
+    }
+
+    /// Rows its files still store but its Delta table deleted (ADR 0039). They are
+    /// in no count and no read.
+    pub fn deleted_rows(&self) -> u64 {
+        self.files
+            .iter()
+            .filter_map(|file| file.deletions.as_ref())
+            .map(|deletions| deletions.rows.len())
+            .sum()
     }
 
     /// How many Parquet files the source reads.

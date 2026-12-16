@@ -1,6 +1,6 @@
 # 0038. A Delta table's folder is read through its log
 
-- Status: accepted
+- Status: accepted; deletion vectors are read since [0039](0039-deletion-vectors.md)
 - Date: 2026-12-16
 - Amends: [0006](0006-folder-datasets.md) (a folder is every `.parquet` file below it)
 
@@ -19,6 +19,5 @@ A Delta Lake table is a folder of Parquet files plus `_delta_log`, which says wh
 
 ## Consequences
 - A Delta table shows the rows its other readers show, or an error that says why not.
-- Tables with deletion vectors are common on Databricks after a `DELETE` or `UPDATE`, so reading them is the next step: each is a bitmap of rows to leave out of a file.
 - Iceberg folders that never had rows removed used to open correctly and are now refused, because the folder alone can't tell them apart.
 - Older versions ("time travel") and remote tables aren't covered: remote folders can't be listed yet.

@@ -1,6 +1,7 @@
 //! Arbitrary text as the log of a Delta table (ADR 0038) whose folder holds one Parquet
 //! file, `a.parquet`: the first byte picks a commit or a checkpoint, the rest is its
-//! actions. Opens the table, then reads the first page and formats every cell. A panic,
+//! actions. Or it picks a deletion vector for that file (ADR 0039): the next byte is how
+//! many rows the log says it deletes, the rest its bytes. Opens the table, then reads the first page and formats every cell. A panic,
 //! hang or runaway allocation here is a bug a user could hit by opening a folder.
 #![no_main]
 
@@ -33,6 +34,26 @@ fn check(data: &[u8]) {
         (checkpoint, commit)
     };
     let _ = fs::remove_file(unused);
+    let vector_log;
+    let actions = match actions.split_first() {
+        Some((rows, vector)) if selector & 2 != 0 => {
+            vector_log = format!(
+                concat!(
+                    r#"{{"protocol":{{"minReaderVersion":3}}}}"#,
+                    "\n",
+                    r#"{{"metaData":{{"schemaString":"{{\"fields\":[]}}"}}}}"#,
+                    "\n",
+                    r#"{{"add":{{"path":"a.parquet","deletionVector":{{"storageType":"i","#,
+                    r#""pathOrInlineDv":"{}","sizeInBytes":{},"cardinality":{}}}}}}}"#,
+                ),
+                pavi_fuzz::base85(vector),
+                vector.len(),
+                rows % 4,
+            );
+            vector_log.as_bytes()
+        }
+        _ => actions,
+    };
     fs::write(used, actions).expect("write fuzz input");
     let Ok(source) = ParquetSource::open(&table) else {
         return;

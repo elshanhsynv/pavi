@@ -25,6 +25,7 @@ use crate::{
         FoundFile, MAX_DATASET_FILES, MAX_FOLDER_ENTRIES, PartitionColumn, constant_array,
         parse_partition, percent_decode,
     },
+    deletion_vector::{DeletionVector, vector_id},
     page::PAGE_LEN,
     source::{Cancelled, ParquetSource},
 };
@@ -204,8 +205,16 @@ fn number(text: &str, digits: usize) -> Option<u64> {
 /// with one removes the file without it and adds the file with it.
 type FileKey = (String, Option<String>);
 
+/// What the log says about a data file.
+struct ActiveFile {
+    partitions: HashMap<String, Option<String>>,
+    /// Its deletion vector, or null. Read only once the log is, as most of
+    /// those in a long log are replaced by a later one.
+    deletion_vector: Value,
+}
+
 struct State {
-    files: HashMap<FileKey, HashMap<String, Option<String>>>,
+    files: HashMap<FileKey, ActiveFile>,
     protocol: Option<Value>,
     table: Option<Value>,
     sidecars: Vec<String>,
@@ -335,7 +344,7 @@ impl State {
 
     fn apply(&mut self, mut action: Value) -> Result<()> {
         if let Some(add) = action.get("add").filter(|add| !add.is_null()) {
-            let values = match add.get("partitionValues") {
+            let partitions = match add.get("partitionValues") {
                 None | Some(Value::Null) => HashMap::new(),
                 Some(Value::Object(values)) => values
                     .iter()
@@ -350,7 +359,11 @@ impl State {
                     .collect::<Result<_>>()?,
                 Some(_) => bail!("partitionValues is not an object"),
             };
-            self.files.insert(file_key(add)?, values);
+            let file = ActiveFile {
+                partitions,
+                deletion_vector: add.get("deletionVector").cloned().unwrap_or_default(),
+            };
+            self.files.insert(file_key(add)?, file);
         }
         if let Some(remove) = action.get("remove").filter(|remove| !remove.is_null()) {
             self.files.remove(&file_key(remove)?);
@@ -374,14 +387,6 @@ impl State {
             .table
             .ok_or_else(|| anyhow!("its log doesn't describe the table (no metaData action)"))?;
         check_protocol(self.protocol.as_ref(), &table)?;
-        let with_deletions = self.files.keys().filter(|(_, deleted)| deleted.is_some());
-        let with_deletions = with_deletions.count();
-        if with_deletions > 0 {
-            bail!(
-                "{with_deletions} of its files have rows deleted through deletion vectors, which \
-                 PAVI can't read yet; rewrite those files (REORG TABLE … APPLY (PURGE)) to open it"
-            );
-        }
         if self.files.is_empty() {
             bail!("the table is empty: version {version} holds no data files");
         }
@@ -426,11 +431,11 @@ impl State {
         let mut files = self
             .files
             .into_iter()
-            .map(|((path, _), mut values)| {
+            .map(|((path, _), mut file)| {
                 let partitions = partition_columns
                     .iter()
                     .map(|column| {
-                        let value = values.remove(&column.name).flatten();
+                        let value = file.partitions.remove(&column.name).flatten();
                         // A value that isn't of its column's type fails here, not
                         // in the middle of a read.
                         constant_array(&column.data_type, value.as_deref(), 1).with_context(
@@ -439,13 +444,25 @@ impl State {
                         Ok((column.name.clone(), value))
                     })
                     .collect::<Result<Vec<_>>>()?;
+                let deletion_vector = (!file.deletion_vector.is_null())
+                    .then(|| DeletionVector::parse(&file.deletion_vector))
+                    .transpose()
+                    .with_context(|| format!("read the deletion vector of {path}"))?;
                 Ok(FoundFile {
                     path: root.join(relative_path(&path)?),
                     partitions,
+                    deletion_vector,
                 })
             })
             .collect::<Result<Vec<_>>>()?;
         files.sort_by(|left, right| left.path.cmp(&right.path));
+        // With two deletion vectors, say: its rows would show twice.
+        if let Some([file, _]) = files
+            .array_windows()
+            .find(|[left, right]| left.path == right.path)
+        {
+            bail!("its log lists {} twice", file.path.display());
+        }
         Ok(DeltaTable {
             version,
             files,
@@ -479,7 +496,7 @@ fn pick(column: &ArrayRef, names: &[&str]) -> Result<ArrayRef> {
     )?))
 }
 
-fn text<'a>(action: &'a Value, name: &str) -> Result<&'a str> {
+pub(crate) fn text<'a>(action: &'a Value, name: &str) -> Result<&'a str> {
     action
         .get(name)
         .and_then(Value::as_str)
@@ -491,21 +508,14 @@ fn file_key(action: &Value) -> Result<FileKey> {
     let deleted = action
         .get("deletionVector")
         .filter(|vector| !vector.is_null())
-        .map(|vector| {
-            let offset = vector.get("offset").and_then(Value::as_i64).unwrap_or(0);
-            Ok::<_, anyhow::Error>(format!(
-                "{}{}@{offset}",
-                text(vector, "storageType")?,
-                text(vector, "pathOrInlineDv")?
-            ))
-        })
+        .map(vector_id)
         .transpose()?;
     Ok((path, deleted))
 }
 
 /// A path the log gives, checked to stay below the folder it is relative to: a
 /// log must not make PAVI read other files, or reach out to a network share.
-fn relative_path(path: &str) -> Result<PathBuf> {
+pub(crate) fn relative_path(path: &str) -> Result<PathBuf> {
     if path.contains("://") || path.starts_with("file:") {
         bail!(
             "its file {} is outside the table's folder (a shallow clone), which PAVI can't read yet",
@@ -524,8 +534,6 @@ fn relative_path(path: &str) -> Result<PathBuf> {
 
 /// Refuses a table whose files can't be read as they are.
 fn check_protocol(protocol: Option<&Value>, table: &Value) -> Result<()> {
-    // Deletion vectors are looked for in the files: the feature can be on, and
-    // usually is, with none written.
     const KNOWN: &[&str] = &[
         "columnMapping",
         "deletionVectors",
@@ -919,7 +927,7 @@ mod tests {
         let cases: Vec<(Vec<String>, &str)> = vec![
             (
                 vec![remove("day=2024-01-01/new.parquet"), deleted.to_string()],
-                "1 of its files have rows deleted through deletion vectors",
+                "read the deletion vector of day=2024-01-01/new.parquet",
             ),
             (
                 vec![metadata(json!({"delta.columnMapping.mode": "name"}))],
@@ -985,6 +993,229 @@ mod tests {
         let source = ParquetSource::open(root).unwrap();
         assert_eq!(source.delta_version(), Some(u64::MAX));
         assert_eq!(source.row_count(), 1);
+    }
+
+    /// Writes `rows` (a number `n`, its remainder `m`, null for every fifth, and a
+    /// text) in row groups of 1,000 rows with pages of 100.
+    fn numbers(root: &Path, path: &str, rows: &[i32]) {
+        let m = rows.iter().map(|n| (n % 5 != 0).then_some(n % 7));
+        let batch = RecordBatch::try_from_iter([
+            ("n", Arc::new(Int32Array::from(rows.to_vec())) as ArrayRef),
+            ("m", Arc::new(m.collect::<Int32Array>())),
+            (
+                "t",
+                Arc::new(arrow_array::StringArray::from_iter_values(
+                    rows.iter().map(|n| format!("text {}", n % 311)),
+                )),
+            ),
+        ])
+        .unwrap();
+        let props = parquet::file::properties::WriterProperties::builder()
+            .set_max_row_group_row_count(Some(1000))
+            .set_data_page_row_count_limit(100)
+            .set_write_batch_size(100)
+            .build();
+        let file = File::create(root.join(path)).unwrap();
+        let mut writer = ArrowWriter::try_new(file, batch.schema(), Some(props)).unwrap();
+        writer.write(&batch).unwrap();
+        writer.close().unwrap();
+    }
+
+    /// `add` with a deletion vector, written to a file, that deletes `rows`.
+    fn add_without(root: &Path, path: &str, rows: &[u64]) -> String {
+        use crate::deletion_vector::tests::{encode, stored};
+        let vector = encode(rows);
+        std::fs::create_dir_all(root.join("ab")).unwrap();
+        let name = "ab/deletion_vector_d2c639aa-8816-431a-aaf6-d3fe2512ff61.bin";
+        std::fs::write(root.join(name), stored(&vector)).unwrap();
+        json!({"add": {"path": path, "partitionValues": {}, "deletionVector": {
+            "storageType": "u", "pathOrInlineDv": "ab^-aqEH.-t@S}K{vb[*k^", "offset": 1,
+            "sizeInBytes": vector.len(), "cardinality": rows.len(),
+        }}})
+        .to_string()
+    }
+
+    fn numbers_log(root: &Path, files: &[String]) {
+        let field = |name: &str, data_type: &str| json!({"name": name, "type": data_type});
+        let schema = json!({"fields": [
+            field("n", "integer"), field("m", "integer"), field("t", "string"),
+        ]});
+        let table = json!({"metaData": {"schemaString": schema.to_string()}});
+        let mut actions = vec![
+            r#"{"protocol":{"minReaderVersion":3,"readerFeatures":["deletionVectors"]}}"#.into(),
+            table.to_string(),
+        ];
+        actions.extend_from_slice(files);
+        commit(root, 0, &actions);
+    }
+
+    /// Every way of reading a table with deleted rows gives what a table written
+    /// without them gives.
+    #[test]
+    fn reads_tables_with_deleted_rows_as_if_they_were_gone() {
+        use crate::{AggregateExpr, AggregateSpec, GroupBudget, SortBudget};
+        use crate::{NullOrder, SortDirection, SortSpec};
+
+        let directory = TempDir::new().unwrap();
+        let root = directory.path();
+        let (table, plain) = (root.join("table"), root.join("plain"));
+        std::fs::create_dir_all(&table).unwrap();
+        std::fs::create_dir_all(&plain).unwrap();
+        let all = (0..5_500).collect::<Vec<i32>>();
+        // Single rows, stretches over pages and row groups, every other row for a
+        // while, the whole of row group 3, and the last row.
+        let deleted = |n: i32| {
+            matches!(n, 0 | 99 | 100 | 640..=1_210 | 3_000..=3_999 | 5_499)
+                || (2_000..2_600).contains(&n) && n % 2 == 0
+        };
+        let kept = all.iter().copied().filter(|n| !deleted(*n));
+        let kept = kept.collect::<Vec<_>>();
+        let gone = all
+            .iter()
+            .filter(|n| deleted(**n))
+            .map(|n| u64::from(n.cast_unsigned()));
+        let gone = gone.collect::<Vec<_>>();
+        numbers(&table, "a.parquet", &all);
+        numbers(&table, "b.parquet", &all);
+        numbers(&plain, "a.parquet", &kept);
+        numbers(&plain, "b.parquet", &all);
+        numbers_log(
+            &table,
+            &[
+                add_without(&table, "a.parquet", &gone),
+                json!({"add": {"path": "b.parquet", "partitionValues": {}}}).to_string(),
+            ],
+        );
+        let table = ParquetSource::open(&table).unwrap();
+        let plain = ParquetSource::open(&plain).unwrap();
+
+        assert_eq!(table.deleted_rows(), gone.len() as u64);
+        assert_eq!(table.row_count(), plain.row_count());
+        let rows = table.row_groups().iter().map(|group| group.row_count);
+        let rows = rows.collect::<Vec<_>>();
+        assert_eq!(rows[..7], [637, 789, 700, 0, 1000, 499, 1000]);
+        // The footer's statistics stand only where nothing was deleted.
+        let shown = &table.metadata().columns()[0].row_group_statistics;
+        let shown = shown.iter().map(Option::is_some).collect::<Vec<_>>();
+        assert_eq!(shown[..7], [false, false, false, false, true, false, true]);
+
+        let columns = Projection::all(3);
+        for first in (0..plain.row_count()).step_by(377) {
+            for rows in [1, 90, 2_500] {
+                let read = |source: &ParquetSource| source.read_window(first, rows, &columns);
+                assert_eq!(
+                    read(&table).unwrap(),
+                    read(&plain).unwrap(),
+                    "{first} {rows}"
+                );
+            }
+        }
+        let last = table.read_page(1, &columns).unwrap();
+        assert_eq!(last.batches, plain.read_page(1, &columns).unwrap().batches);
+
+        let filters = [
+            "n >= 0",
+            "n > 990 AND n < 2010",
+            "n == 2001",
+            "n == 2000",
+            "n == 3500",
+            "m IS NULL",
+            "m IS NOT NULL",
+            "m == 3 OR t contains \"text 30\"",
+            "t == \"text 7\"",
+        ];
+        for filter in filters.map(|text| FilterExpr::parse(text).unwrap()) {
+            for start in [0, 630, 2_111, 4_000] {
+                // Resumed after each 300 rows, and read through a cursor.
+                let pages = |source: &ParquetSource| {
+                    let (mut next, mut found) = (start, Vec::new());
+                    while next < source.row_count() {
+                        let window = source
+                            .read_filtered_from(&filter, next, 300, &columns, &|_| false)
+                            .unwrap();
+                        next = window.next_row;
+                        found.push((window.batch, window.rows));
+                    }
+                    found
+                };
+                assert_eq!(pages(&table), pages(&plain), "{filter:?} {start}");
+                let scan = |source: &ParquetSource| {
+                    let mut cursor = source
+                        .scan_cursor(Some(filter.clone()), start, &columns)
+                        .unwrap();
+                    let window = cursor.next_window(source, 20_000, &|_| false).unwrap();
+                    (window.batch, window.rows)
+                };
+                assert_eq!(scan(&table), scan(&plain), "{filter:?} {start}");
+            }
+            let count = |source: &ParquetSource| {
+                let counts = source.count_matches_by_row_group(&filter, &|_| false);
+                counts.unwrap().iter().sum::<u64>()
+            };
+            assert_eq!(count(&table), count(&plain), "{filter:?}");
+        }
+        let unfiltered = |source: &ParquetSource| {
+            let mut cursor = source.scan_cursor(None, 1_500, &columns).unwrap();
+            let window = cursor.next_window(source, 20_000, &|_| false).unwrap();
+            (window.batch, window.rows)
+        };
+        assert_eq!(unfiltered(&table), unfiltered(&plain));
+
+        let filter = FilterExpr::parse("n > 900").unwrap();
+        let sort = [SortSpec {
+            column: 1,
+            direction: SortDirection::Descending,
+            nulls: NullOrder::Last,
+        }];
+        let sums = [
+            AggregateExpr::count_all(),
+            AggregateExpr::sum(0),
+            AggregateExpr::avg(0),
+        ];
+        let sums = AggregateSpec::grouped(1, sums).unwrap();
+        for filter in [None, Some(&filter)] {
+            let sorted = |source: &ParquetSource| {
+                let budget = SortBudget::default();
+                source
+                    .read_sorted(filter, &columns, &sort, budget, Some(500), &|_| false)
+                    .map(|output| format!("{output:?}"))
+                    .unwrap()
+            };
+            assert_eq!(sorted(&table), sorted(&plain));
+            let grouped = |source: &ParquetSource| {
+                source
+                    .read_aggregated(filter, &sums, GroupBudget::default(), &|_| false)
+                    .unwrap()
+            };
+            assert_eq!(grouped(&table), grouped(&plain));
+        }
+    }
+
+    #[test]
+    fn refuses_vectors_that_do_not_fit_their_file() {
+        let directory = TempDir::new().unwrap();
+        let root = directory.path();
+        numbers(root, "a.parquet", &(0..10).collect::<Vec<_>>());
+        numbers_log(root, &[add_without(root, "a.parquet", &[2, 10])]);
+        assert!(
+            error(root).contains("past its last row, 10"),
+            "{}",
+            error(root)
+        );
+        // Every row deleted is a table without rows.
+        numbers_log(
+            root,
+            &[add_without(root, "a.parquet", &(0..10).collect::<Vec<_>>())],
+        );
+        assert_eq!(ParquetSource::open(root).unwrap().row_count(), 0);
+        numbers_log(
+            root,
+            &[
+                add_without(root, "a.parquet", &[2]),
+                json!({"add": {"path": "a.parquet", "partitionValues": {}}}).to_string(),
+            ],
+        );
+        assert!(error(root).contains("a.parquet twice"), "{}", error(root));
     }
 
     #[test]

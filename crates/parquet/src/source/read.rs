@@ -3,6 +3,7 @@
 
 use super::scan::{RowMap, ScanRun};
 use super::*;
+use arrow_array::builder::BooleanBufferBuilder;
 
 /// Pulls record batches from the Parquet decoder and turns a decoder panic into an error.
 ///
@@ -109,6 +110,113 @@ fn check_dictionary_page(
     Ok(())
 }
 
+impl Deletions {
+    pub(super) fn new(rows: DeletedRows, metadata: &ParquetMetaData) -> Result<Self> {
+        let mut end = 0_u64;
+        let mut group_starts = Vec::with_capacity(metadata.num_row_groups());
+        for group in metadata.row_groups() {
+            group_starts.push(end);
+            end = end
+                .checked_add(u64::try_from(group.num_rows())?)
+                .context("row groups claim too many rows")?;
+        }
+        if rows.before(end) != rows.len() {
+            bail!("its deletion vector deletes rows past its last row, {end}");
+        }
+        Ok(Self { rows, group_starts })
+    }
+
+    fn group_start(&self, local: usize) -> u64 {
+        self.group_starts.get(local).copied().unwrap_or(0)
+    }
+
+    /// The deleted rows among the first `rows` rows of row group `local`.
+    pub(super) fn in_group(&self, local: usize, rows: u64) -> u64 {
+        let start = self.group_start(local);
+        self.rows.before(start.saturating_add(rows)) - self.rows.before(start)
+    }
+}
+
+impl SourceFile {
+    /// The rows stored in row group `local`, deleted ones included.
+    fn stored_rows(&self, local: usize) -> Result<u64> {
+        let group = self
+            .metadata
+            .row_groups()
+            .get(local)
+            .ok_or_else(|| anyhow!("row group {local} out of range"))?;
+        Ok(u64::try_from(group.num_rows())?)
+    }
+
+    /// The live rows before stored row `row` of row group `local`: the rows as
+    /// the source numbers them.
+    fn live_row(&self, local: usize, row: u64) -> u64 {
+        let deletions = self.deletions.as_ref();
+        row - deletions.map_or(0, |deletions| deletions.in_group(local, row))
+    }
+
+    /// What to decode of `row_groups`, read one after the other, to get the live
+    /// rows in `ranges`, which count from the first row group's start.
+    fn selection(&self, row_groups: &[usize], ranges: &[Range<u64>]) -> Result<RowSelection> {
+        if let Some(deletions) = &self.deletions {
+            return self.selection_without(deletions, row_groups, ranges);
+        }
+        let mut selectors = Vec::with_capacity(ranges.len() * 2);
+        let mut at = 0;
+        for range in ranges {
+            if range.start > at {
+                selectors.push(RowSelector::skip(usize::try_from(range.start - at)?));
+            }
+            selectors.push(RowSelector::select(usize::try_from(
+                range.end - range.start,
+            )?));
+            at = range.end;
+        }
+        Ok(RowSelection::from(selectors))
+    }
+
+    /// [`Self::selection`] as one bit per stored row, up to the last one wanted: a
+    /// list of stretches could take 32 bytes for each deleted row.
+    fn selection_without(
+        &self,
+        deletions: &Deletions,
+        row_groups: &[usize],
+        ranges: &[Range<u64>],
+    ) -> Result<RowSelection> {
+        let mut selected = BooleanBufferBuilder::new(0);
+        // Stored and live rows of the row groups before this one.
+        let mut stored_before = 0_u64;
+        let mut live_before = 0_u64;
+        for &local in row_groups {
+            let stored = self.stored_rows(local)?;
+            let live = self.live_row(local, stored);
+            let start = deletions.group_start(local);
+            let first_live = start - deletions.rows.before(start);
+            for range in ranges {
+                let from = range.start.max(live_before);
+                let to = range.end.min(live_before + live);
+                if from >= to {
+                    continue;
+                }
+                // From the first wanted row to the last one, in the file's rows.
+                let first = deletions.rows.file_row(first_live + (from - live_before));
+                let last = deletions.rows.file_row(first_live + (to - 1 - live_before));
+                // Where the file's row `row` is in the selection.
+                let position = |row: u64| usize::try_from(stored_before + (row - start));
+                let skipped = position(first)?.saturating_sub(selected.len());
+                selected.append_n(skipped, false);
+                selected.append_n(usize::try_from(last + 1 - first)?, true);
+                for row in deletions.rows.within(first..last + 1) {
+                    selected.set_bit(position(row)?, false);
+                }
+            }
+            stored_before += stored;
+            live_before += live;
+        }
+        Ok(RowSelection::from_boolean_buffer(selected.finish()))
+    }
+}
+
 impl ParquetSource {
     pub fn read_window(
         &self,
@@ -181,8 +289,8 @@ impl ParquetSource {
                 .row_groups()
                 .get(local)
                 .ok_or_else(|| anyhow!("row group {local} out of range"))?;
-            let group_rows = u64::try_from(row_group.num_rows())?;
-            let group_end = group_first + group_rows;
+            let stored = file.stored_rows(local)?;
+            let group_end = group_first + file.live_row(local, stored);
             let allowed = match (filter, &handle) {
                 (Some(filter), Some(handle)) => page_prune::row_group_ranges(
                     filter,
@@ -198,8 +306,10 @@ impl ParquetSource {
             pruned |= allowed.is_some();
             let allowed = allowed.unwrap_or_else(|| std::iter::once(0..usize::MAX).collect());
             for range in allowed {
-                let start = group_first.saturating_add(range.start as u64).max(from);
-                let end = group_first.saturating_add(range.end as u64).min(group_end);
+                // Pages count the rows stored, the source only live ones.
+                let live = |row: usize| group_first + file.live_row(local, stored.min(row as u64));
+                let start = live(range.start).max(from);
+                let end = live(range.end).min(group_end);
                 if start >= end {
                     continue;
                 }
@@ -210,22 +320,12 @@ impl ParquetSource {
             }
             group_first = group_end;
         }
-        let selection = if pruned || from > run.first_row {
-            let mut selectors = Vec::with_capacity(ranges.len() * 2 + 1);
-            let mut at = run.first_row;
-            for range in &ranges {
-                if range.start > at {
-                    selectors.push(RowSelector::skip(usize::try_from(range.start - at)?));
-                }
-                selectors.push(RowSelector::select(usize::try_from(
-                    range.end - range.start,
-                )?));
-                at = range.end;
-            }
-            if run_end > at {
-                selectors.push(RowSelector::skip(usize::try_from(run_end - at)?));
-            }
-            Some(RowSelection::from(selectors))
+        let selection = if pruned || from > run.first_row || file.deletions.is_some() {
+            let wanted = ranges
+                .iter()
+                .map(|range| range.start - run.first_row..range.end - run.first_row)
+                .collect::<Vec<_>>();
+            Some(file.selection(&run.local_row_groups, &wanted)?)
         } else {
             None
         };
@@ -300,22 +400,14 @@ impl ParquetSource {
             if select_to <= select_from {
                 continue;
             }
-            let mut selectors = Vec::new();
-            let skip_before = usize::try_from(select_from - chunk_start)?;
-            if skip_before > 0 {
-                selectors.push(RowSelector::skip(skip_before));
-            }
-            selectors.push(RowSelector::select(usize::try_from(
-                select_to - select_from,
-            )?));
-
             let (file, _) = self.locate(groups[0])?;
             let local = groups
                 .iter()
                 .map(|group| self.locate(*group).map(|(_, local)| local))
                 .collect::<Result<Vec<_>>>()?;
-            let mut reader =
-                self.reader_for(file, projection, local, Some(RowSelection::from(selectors)))?;
+            let wanted = select_from - chunk_start..select_to - chunk_start;
+            let selection = file.selection(&local, &[wanted])?;
+            let mut reader = self.reader_for(file, projection, local, Some(selection))?;
             while let Some(batch) = reader.next().transpose()? {
                 if batch.num_rows() > 0 {
                     batches.push(self.reorder_batch(batch, projection, file)?);
