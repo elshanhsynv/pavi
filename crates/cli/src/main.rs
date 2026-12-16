@@ -785,6 +785,9 @@ fn print_summary(parquet: &ParquetSource, out: &mut impl Write) -> io::Result<()
         if let Some(version) = parquet.delta_version() {
             writeln!(out, "Delta table version: {version}")?;
         }
+        if parquet.deleted_rows() > 0 {
+            writeln!(out, "Deleted rows left out: {}", parquet.deleted_rows())?;
+        }
         writeln!(out, "Files: {}", parquet.file_count())?;
         let partitions = parquet.partition_column_names();
         if !partitions.is_empty() {

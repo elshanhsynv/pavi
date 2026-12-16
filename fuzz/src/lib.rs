@@ -660,6 +660,29 @@ pub const DELTA_SEEDS: &[&str] = &[
     ),
 ];
 
+/// Deletion vectors, after the byte that picks one (`2`) and the number of rows it
+/// deletes: row 1 as a list, then rows 0 and 1 as a run.
+pub const DELTA_VECTOR_SEEDS: &[&[u8]] = &[
+    b"2\x01\xd1\xd3\x39\x64\x01\0\0\0\0\0\0\0\0\0\0\0\x3a\x30\0\0\x01\0\0\0\0\0\0\0\x10\0\0\0\x01\0",
+    b"2\x02\xd1\xd3\x39\x64\x01\0\0\0\0\0\0\0\0\0\0\0\x3b\x30\0\0\x01\0\0\x01\0\x01\0\0\0\x01\0",
+];
+
+/// Z85, the base 85 text a Delta log holds a deletion vector as.
+pub fn base85(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 85] =
+        b"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.-:+=^!/*?&<>()[]{}@%$#";
+    let mut text = String::new();
+    for group in bytes.chunks(4) {
+        let mut word = [0; 4];
+        word[..group.len()].copy_from_slice(group);
+        let value = u32::from_be_bytes(word) as usize;
+        for place in [85 * 85 * 85 * 85, 85 * 85 * 85, 85 * 85, 85, 1] {
+            text.push(char::from(DIGITS[value / place % 85]));
+        }
+    }
+    text
+}
+
 pub const SQL_SEEDS: &[&str] = &[
     "SELECT * FROM dataset",
     "SELECT name, id FROM dataset WHERE score > 2.5 LIMIT 7",

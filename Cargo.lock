@@ -3313,6 +3313,7 @@ dependencies = [
  "base64",
  "bytes",
  "calamine",
+ "crc32fast",
  "parquet",
  "ring",
  "rust_xlsxwriter",

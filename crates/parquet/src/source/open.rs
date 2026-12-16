@@ -49,6 +49,7 @@ struct OpenedFile {
     stamp: Option<FileStamp>,
     arrow_metadata: ArrowReaderMetadata,
     partition_values: Vec<Option<String>>,
+    deleted: Option<DeletedRows>,
 }
 
 /// Reads one file's footer, and a local file's size and time.
@@ -78,6 +79,7 @@ fn open_file(location: Location, name: &Path) -> Result<OpenedFile> {
         stamp,
         arrow_metadata,
         partition_values: Vec::new(),
+        deleted: None,
     })
 }
 
@@ -238,6 +240,7 @@ impl ParquetSource {
         let file_count = found.len().max(1);
         let mut files = Vec::with_capacity(found.len());
         let mut metadata_bytes = 0_usize;
+        let mut deleted_bytes_left = MAX_DELETED_ROWS_BYTES;
         for (index, file) in found.into_iter().enumerate() {
             if checkpoint(index as f64 / file_count as f64) {
                 return Err(Cancelled.into());
@@ -251,6 +254,14 @@ impl ParquetSource {
                      open a smaller folder",
                     MAX_DATASET_METADATA_BYTES / (1024 * 1024)
                 );
+            }
+            if let Some(vector) = &file.deletion_vector {
+                let deleted = vector
+                    .read(&path, &mut deleted_bytes_left)
+                    .with_context(|| {
+                        format!("read the deletion vector of {}", file.path.display())
+                    })?;
+                opened.deleted = Some(deleted);
             }
             opened.partition_values = file
                 .partitions
@@ -443,6 +454,7 @@ impl ParquetSource {
                 stamp,
                 arrow_metadata,
                 partition_values,
+                deleted,
             } = opened;
             let partition_values = partition_values
                 .into_iter()
@@ -457,10 +469,23 @@ impl ParquetSource {
                     .flat_map(|group| group.columns())
                     .map(|column| column.compression().to_string()),
             );
+            let deletions = deleted
+                .map(|rows| Deletions::new(rows, &metadata))
+                .transpose()
+                .with_context(|| format!("read {}", location.describe()))?;
+            // Rows stored in each row group, and those of them that are live.
+            let group_rows = (0..metadata.num_row_groups())
+                .map(|local| {
+                    let stored = u64::try_from(metadata.row_group(local).num_rows()).unwrap_or(0);
+                    let deleted = deletions
+                        .as_ref()
+                        .map_or(0, |deletions| deletions.in_group(local, stored));
+                    (stored, stored - deleted)
+                })
+                .collect::<Vec<_>>();
             let first_row_group = row_group_counts.len();
             let mut partition_stats = Vec::with_capacity(metadata.num_row_groups());
-            for local in 0..metadata.num_row_groups() {
-                let rows = u64::try_from(metadata.row_group(local).num_rows()).unwrap_or(0);
+            for (local, &(_, rows)) in group_rows.iter().enumerate() {
                 row_group_counts.push(rows);
                 row_group_files.push((index, local));
                 partition_stats.push(
@@ -489,21 +514,23 @@ impl ParquetSource {
                     Some(own) => own_statistics.get_mut(*own).map(std::mem::take),
                     None => None,
                 };
-                statistics[column].extend(column_statistics.unwrap_or_else(|| {
-                    (0..metadata.num_row_groups())
-                        .map(|local| {
-                            Some(ColumnStatistics {
-                                min: None,
-                                max: None,
-                                null_count: Some(
-                                    u64::try_from(metadata.row_group(local).num_rows())
-                                        .unwrap_or(0),
-                                ),
-                                distinct_count: Some(0),
-                            })
+                match column_statistics {
+                    // With deleted rows, the footer's no longer describe the row
+                    // group. They may still prune it: they only say too much.
+                    Some(own) => {
+                        statistics[column].extend(own.into_iter().zip(&group_rows).map(
+                            |(statistics, (stored, live))| statistics.filter(|_| stored == live),
+                        ))
+                    }
+                    None => statistics[column].extend(group_rows.iter().map(|&(_, live)| {
+                        Some(ColumnStatistics {
+                            min: None,
+                            max: None,
+                            null_count: Some(live),
+                            distinct_count: Some(0),
                         })
-                        .collect()
-                }));
+                    })),
+                }
             }
             // Statistics, page indexes and bloom filters prune only a column
             // stored as the source's type: they hold values of the file's type.
@@ -529,6 +556,7 @@ impl ParquetSource {
                 first_row_group,
                 partition_values,
                 partition_statistics: partition_stats,
+                deletions,
             });
         }
         let compression = if codecs.is_empty() {

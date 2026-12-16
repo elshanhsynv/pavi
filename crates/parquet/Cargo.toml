@@ -21,6 +21,8 @@ parquet.workspace = true
 ring.workspace = true
 # JSON Lines export (moved from the app, which already used it).
 serde_json.workspace = true
+# Already in the tree via zip and flate2: checksums of Delta deletion vectors (ADR 0039).
+crc32fast = "1.5"
 rustls-native-certs.workspace = true
 ureq.workspace = true
 # Reading Excel and OpenDocument workbooks (ADR 0021).

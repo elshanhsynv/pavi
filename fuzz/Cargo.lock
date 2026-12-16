@@ -960,7 +960,7 @@ dependencies = [
 
 [[package]]
 name = "parquet_reader"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "anyhow",
  "arrow-array",
@@ -974,6 +974,7 @@ dependencies = [
  "arrow-select",
  "bytes",
  "calamine",
+ "crc32fast",
  "parquet",
  "ring",
  "rust_xlsxwriter",
@@ -1001,7 +1002,7 @@ dependencies = [
 
 [[package]]
 name = "pavi_query"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "anyhow",
  "arrow-arith",
@@ -1018,7 +1019,7 @@ dependencies = [
 
 [[package]]
 name = "pavi_runtime"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "anyhow",
  "arrow-array",
