@@ -532,6 +532,26 @@ pub(crate) mod tests {
         );
     }
 
+    /// The file and log entry Databricks wrote for `DELETE … WHERE value IN (0, 9)`
+    /// (`table-with-dv-small` in the tests of delta-kernel-rs).
+    #[test]
+    fn reads_a_file_databricks_wrote() {
+        let file = [
+            0x01, 0x00, 0x00, 0x00, 0x24, 0xd1, 0xd3, 0x39, 0x64, 0x01, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x3a, 0x30, 0x00, 0x00, 0x01, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x01, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x09, 0x00, 0x2a,
+            0x67, 0x18, 0x46,
+        ];
+        let directory = tempfile::TempDir::new().unwrap();
+        let name = "deletion_vector_61d16c75-6994-46b7-a15b-8b538852e50e.bin";
+        std::fs::write(directory.path().join(name), file).unwrap();
+        let vector = json!({"storageType": "u", "pathOrInlineDv": "vBn[lx{q8@P<9BNH/isA",
+            "offset": 1, "sizeInBytes": 36, "cardinality": 2});
+        let vector = DeletionVector::parse(&vector).unwrap();
+        let rows = vector.read(directory.path(), &mut { MAX_DELETED_ROWS_BYTES });
+        assert_eq!(all(&rows.unwrap()), [0, 9]);
+    }
+
     #[test]
     fn reads_every_kind_of_container() {
         // Two bitmaps: the second starts at row 2^32.
