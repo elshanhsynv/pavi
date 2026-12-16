@@ -3,6 +3,7 @@ pub mod cache;
 mod change;
 pub mod convert;
 pub mod dataset;
+mod delta;
 mod encoding;
 mod excel;
 pub mod export;
@@ -37,6 +38,7 @@ pub use convert::{
 pub use dataset::{
     MAX_DATASET_FILES, MAX_DATASET_METADATA_BYTES, MAX_FOLDER_DEPTH, MAX_FOLDER_ENTRIES,
 };
+pub use delta::MAX_DELTA_LOG_BYTES;
 pub use excel::{MAX_EXCEL_COLUMNS, MAX_EXCEL_SHARED_BYTES, MAX_EXCEL_WHOLE_BYTES};
 pub use filter::{Comparison, FilterExpr, FilterOp};
 pub use join::{

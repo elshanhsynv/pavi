@@ -188,7 +188,8 @@ struct SourceFile {
 /// A Parquet file, or a folder of Parquet files read as one table (ADR 0006).
 ///
 /// Row groups are numbered across all files, in file order; columns are the files'
-/// columns followed by the partition columns taken from `key=value` folder names.
+/// columns followed by the partition columns, taken from `key=value` folder names or
+/// a Delta table's log.
 pub struct ParquetSource {
     path: PathBuf,
     file_info: FileInfo,
@@ -215,6 +216,8 @@ pub struct ParquetSource {
     temporary: Option<TempFolder>,
     /// What [`ParquetSource::check_changed`] compares with the disk.
     watch: Watch,
+    /// The version read of a Delta table (ADR 0038).
+    delta_version: Option<u64>,
 }
 
 /// What a source checks to notice that it changed on disk (ADR 0018).
@@ -222,7 +225,8 @@ pub struct ParquetSource {
 enum Watch {
     /// Nothing: a remote object, or a temporary table PAVI wrote itself.
     Nothing,
-    /// Parquet files read in place: each file's stamp, and the folders searched.
+    /// Parquet files read in place: each file's stamp, and the folders searched
+    /// (of a Delta table, its log's folder: other files there aren't in the table).
     Files(Vec<FolderStamp>),
     /// A CSV, JSON or Arrow file read into a temporary copy: the original.
     Original(FileStamp),
@@ -290,6 +294,12 @@ impl ParquetSource {
                 Ok(None)
             }
         }
+    }
+
+    /// The version of the Delta table this source reads (ADR 0038); `None` for
+    /// anything else.
+    pub fn delta_version(&self) -> Option<u64> {
+        self.delta_version
     }
 
     /// How many Parquet files the source reads.

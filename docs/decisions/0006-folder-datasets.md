@@ -1,6 +1,6 @@
 # 0006. A folder of Parquet files is one table
 
-- Status: accepted; the "same columns" rule is replaced by [0019](0019-folder-schema-merging.md)
+- Status: accepted; the "same columns" rule is replaced by [0019](0019-folder-schema-merging.md), and Delta and Iceberg tables are handled by [0038](0038-delta-tables.md)
 - Date: 2026-11-12
 
 ## Context
