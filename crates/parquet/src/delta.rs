@@ -57,20 +57,23 @@ pub(crate) struct DeltaTable {
     pub(crate) log: FolderStamp,
 }
 
-/// The Delta table that `folder` is a `key=value` partition folder of, if any.
+/// The Delta table that `folder` holds some of the files of, if any: a folder
+/// right inside the table's, whose name may be random with column mapping, or one
+/// below its `key=value` folders. `_delta_log` and the like hold other files.
 pub(crate) fn table_above(folder: &Path) -> Option<PathBuf> {
     let folder = std::path::absolute(folder).ok()?;
     let mut current = folder.as_path();
-    while current
-        .file_name()
-        .is_some_and(|name| parse_partition(&name.to_string_lossy()).is_some())
-    {
+    loop {
+        let name = current.file_name()?.to_string_lossy();
+        if name.starts_with(['_', '.']) {
+            return None;
+        }
         current = current.parent()?;
         if current.join(LOG_FOLDER).is_dir() {
             return Some(current.to_path_buf());
         }
+        parse_partition(&name)?;
     }
-    None
 }
 
 /// Reads the log of the table in `root`.
@@ -1161,9 +1164,17 @@ mod tests {
         let root = directory.path();
         let inside = error(&root.join("day=2024-01-01"));
         assert!(
-            inside.contains("one partition of the Delta table"),
+            inside.contains("holds only some files of the Delta table"),
             "{inside}"
         );
+        // With column mapping, folders have random names instead.
+        data(root, "BH/a.parquet", &[1]);
+        let random = error(&root.join("BH"));
+        assert!(random.contains("of the Delta table"), "{random}");
+        // The log's own files open: a checkpoint is a Parquet file.
+        data(root, "_delta_log/_sidecars/a.parquet", &[1]);
+        let sidecars = ParquetSource::open(root.join("_delta_log/_sidecars"));
+        assert_eq!(sidecars.unwrap().row_count(), 1);
 
         let lake = TempDir::new().unwrap();
         data(lake.path(), "events/a.parquet", &[1]);

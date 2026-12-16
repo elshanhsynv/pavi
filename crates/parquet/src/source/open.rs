@@ -107,7 +107,7 @@ impl FolderFiles {
         }
         if let Some(table) = delta::table_above(path) {
             bail!(
-                "{} is one partition of the Delta table {}; open the table and filter it",
+                "{} holds only some files of the Delta table {}; open the table and filter it",
                 path.display(),
                 table.display()
             );
