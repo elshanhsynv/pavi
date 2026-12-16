@@ -2,7 +2,7 @@
 //! converted CSV, JSON, Arrow and Excel files.
 
 use super::*;
-use crate::delta;
+use crate::delta::{self, FileView, TableColumns};
 
 /// Loads the footer and the Arrow schema.
 ///
@@ -87,8 +87,8 @@ fn open_file(location: Location, name: &Path) -> Result<OpenedFile> {
 struct FolderFiles {
     files: Vec<dataset::FoundFile>,
     partition_columns: Vec<PartitionColumn>,
-    /// A Delta table's columns in its order; empty for other folders.
-    columns: Vec<Field>,
+    /// A Delta table's columns; none for other folders.
+    columns: Option<TableColumns>,
     watched: Vec<FolderStamp>,
     delta_version: Option<u64>,
 }
@@ -100,14 +100,14 @@ impl FolderFiles {
             return Ok(Self {
                 files: table.files,
                 partition_columns: table.partition_columns,
-                columns: table.columns,
+                columns: Some(table.columns),
                 watched: vec![table.log],
                 delta_version: Some(table.version),
             });
         }
         if let Some(table) = delta::table_above(path) {
             bail!(
-                "{} is one partition of the Delta table {}; open the table and filter it",
+                "{} holds only some files of the Delta table {}; open the table and filter it",
                 path.display(),
                 table.display()
             );
@@ -116,35 +116,52 @@ impl FolderFiles {
         Ok(Self {
             partition_columns: dataset::partition_columns(&listing.files),
             files: listing.files,
-            columns: Vec::new(),
+            columns: None,
             watched: listing.folders,
             delta_version: None,
         })
     }
 }
 
-/// [`dataset::merge_columns`] with a table's own columns first. The files know how
-/// their columns are stored, so a column some file has takes its type from there.
+/// [`dataset::merge_columns`] for the files of a Delta table, whose columns come
+/// first and in its order. Also gives each file's [`SourceFile::shapes`].
 fn merge_table_columns(
-    table_columns: &[Field],
+    table: &TableColumns,
     files: &[(String, Schema)],
-) -> Result<dataset::MergedColumns> {
-    let fields = table_columns
+    opened: &[OpenedFile],
+) -> Result<(dataset::MergedColumns, Vec<Vec<Option<Shape>>>)> {
+    let views = files
         .iter()
-        .map(|column| {
-            files
-                .iter()
-                .find_map(|(_, schema)| schema.field_with_name(column.name()).ok())
-                .unwrap_or(column)
-                .clone()
+        .zip(opened)
+        .map(|((name, schema), file)| {
+            table
+                .view(schema, file.arrow_metadata.metadata())
+                .with_context(|| format!("read {name}"))
         })
-        .collect::<Vec<_>>();
+        .collect::<Result<Vec<_>>>()?;
     let mut all = Vec::with_capacity(files.len() + 1);
-    all.push(("the table's other files".to_owned(), Schema::new(fields)));
-    all.extend_from_slice(files);
+    all.push(("the table's other files".to_owned(), table.schema(&views)));
+    for ((name, _), view) in files.iter().zip(&views) {
+        all.push((name.clone(), view.schema.clone()));
+    }
     let mut merged = dataset::merge_columns(&all)?;
     merged.file_columns.remove(0);
-    Ok(merged)
+    let mut shapes = Vec::with_capacity(views.len());
+    for (columns, view) in merged.file_columns.iter_mut().zip(views) {
+        let FileView {
+            stored,
+            shapes: mut own,
+            ..
+        } = view;
+        let mut file_shapes = Vec::with_capacity(columns.len());
+        for column in columns {
+            let position = *column;
+            file_shapes.push(position.and_then(|at| own.get_mut(at)?.take()));
+            *column = position.and_then(|at| stored.get(at).copied());
+        }
+        shapes.push(file_shapes);
+    }
+    Ok((merged, shapes))
 }
 
 /// Remote downloads go in `<temp>/pavi-download-<pid>-<n>/`.
@@ -231,7 +248,7 @@ impl ParquetSource {
         }
         if !file_info.is_dir {
             let opened = open_file(Location::Local(path.clone()), &path)?;
-            let mut source = Self::from_files(path, file_info, vec![opened], Vec::new(), &[])?;
+            let mut source = Self::from_files(path, file_info, vec![opened], Vec::new(), None)?;
             source.watch = Watch::Files(Vec::new());
             return Ok(source);
         }
@@ -275,7 +292,7 @@ impl ParquetSource {
             file_info,
             files,
             folder.partition_columns,
-            &folder.columns,
+            folder.columns.as_ref(),
         )?;
         source.watch = Watch::Files(folder.watched);
         source.delta_version = folder.delta_version;
@@ -302,7 +319,7 @@ impl ParquetSource {
         } else {
             Watch::Original(FileStamp::new(file_info.len, file_info.modified))
         };
-        let mut source = Self::from_files(path, file_info, vec![opened], Vec::new(), &[])?;
+        let mut source = Self::from_files(path, file_info, vec![opened], Vec::new(), None)?;
         source.watch = watch;
         source.compression = format.name().to_string();
         source.format = format;
@@ -318,7 +335,7 @@ impl ParquetSource {
         );
         let path = PathBuf::from(name);
         let opened = open_file(Location::Local(file), &path)?;
-        let mut source = Self::from_files(path, file_info, vec![opened], Vec::new(), &[])?;
+        let mut source = Self::from_files(path, file_info, vec![opened], Vec::new(), None)?;
         source.temporary = Some(folder);
         Ok(source)
     }
@@ -346,7 +363,7 @@ impl ParquetSource {
         let format = format.unwrap_or_else(|| FileFormat::from_path(&path));
         if format == FileFormat::Parquet && object.supports_ranges() {
             let opened = open_file(Location::Remote(object), &path)?;
-            return Self::from_files(path, file_info, vec![opened], Vec::new(), &[]);
+            return Self::from_files(path, file_info, vec![opened], Vec::new(), None);
         }
         let folder = TempFolder::create(DOWNLOAD_PREFIX)?;
         let name = remote::path_part(&path)
@@ -367,21 +384,21 @@ impl ParquetSource {
             .download(&downloaded, checkpoint)
             .with_context(|| format!("download {}", redact(&url)))?;
         let opened = open_file(Location::Local(downloaded), &path)?;
-        let mut source = Self::from_files(path, file_info, vec![opened], Vec::new(), &[])?;
+        let mut source = Self::from_files(path, file_info, vec![opened], Vec::new(), None)?;
         source.temporary = Some(folder);
         Ok(source)
     }
 
     /// Builds the source from opened files; a folder's files may have different
-    /// columns, merged as ADR 0019 describes. `table_columns` are the columns a
-    /// Delta table's log lists (else empty): they come first, in that order, and
-    /// one that no file has yet is null in every row.
+    /// columns, merged as ADR 0019 describes. `table` is what a Delta
+    /// table's log says of its columns: they come first, in its order, and one
+    /// that no file has yet is null in every row.
     fn from_files(
         path: PathBuf,
         file_info: FileInfo,
         opened: Vec<OpenedFile>,
         partition_columns: Vec<PartitionColumn>,
-        table_columns: &[Field],
+        table: Option<&TableColumns>,
     ) -> Result<Self> {
         let Some(first) = opened.first() else {
             bail!("{} holds no Parquet files", path.display());
@@ -407,10 +424,9 @@ impl ParquetSource {
             .collect::<Vec<_>>();
         // Files of a folder may differ: their columns are merged by name and
         // widened (ADR 0019).
-        let merged = if table_columns.is_empty() {
-            dataset::merge_columns(&own_schemas)?
-        } else {
-            merge_table_columns(table_columns, &own_schemas)?
+        let (merged, mut shapes) = match table {
+            Some(table) => merge_table_columns(table, &own_schemas, &opened)?,
+            None => (dataset::merge_columns(&own_schemas)?, Vec::new()),
         };
         let mut fields = merged.fields;
         let file_columns = fields.len();
@@ -550,6 +566,10 @@ impl ParquetSource {
                 bytes,
                 stamp,
                 columns,
+                shapes: shapes
+                    .get_mut(index)
+                    .map(std::mem::take)
+                    .unwrap_or_default(),
                 leaf_columns: leaves,
                 metadata,
                 arrow_metadata,

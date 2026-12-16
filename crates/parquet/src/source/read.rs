@@ -576,6 +576,13 @@ impl ParquetSource {
                     .position(|read_column| *read_column == own)
                     .map(|position| batch.column(position).clone())
                     .ok_or_else(|| anyhow!("projected column {column} was not decoded"))?;
+                // A nested column of a Delta table takes the shape its log gives.
+                let array = match file.shapes.get(column) {
+                    Some(Some(shape)) => shape
+                        .apply(&array)
+                        .with_context(|| format!("read column {column} as {wanted}"))?,
+                    _ => array,
+                };
                 // A column stored as a dictionary (or a narrow Decimal256) is
                 // read as its values (`types::read_type`), and a folder column
                 // stored as a narrower type than other files' is widened.

@@ -7,7 +7,7 @@ memory use before users do. It covers the inputs PAVI does not control (see `SEC
 |---|---|---|
 | `parquet_file` | Raw bytes saved as a `.parquet` file | `ParquetSource::open` (footer, schema, statistics), first/last page reads, top-N sort, grouped aggregate, cell formatting for grid/CSV |
 | `other_formats` | First byte picks `.csv`, `.tsv`, `.jsonl`, `.arrow`, `.xlsx`, `.xls`, `.xlsb` or `.ods` (its low three bits), and import options (encoding, header line, every column as text); the rest is the file | Workbook detection, size checks and sheet reading (ADR 0021), encoding detection and decoding (ADR 0020), delimiter sniffing, CSV/JSON type inference, the JSON-array reader, Arrow file/stream detection, conversion to the temporary Parquet file (ADR 0007), first page read, cell formatting |
-| `delta_log` | First byte picks a commit, a checkpoint or a deletion vector; the rest is the log of a Delta table with one data file, or the vector of that file | Log replay (ADR 0038): actions, protocol checks, path checks, schema and partition types; bitmap decoding (ADR 0039); then the first page |
+| `delta_log` | First byte picks a commit, a checkpoint or a deletion vector; the rest is the log of a Delta table with one data file, or the vector of that file | Log replay (ADR 0038): actions, protocol checks, path checks, schema, column mapping (ADR 0040) and partition types; bitmap decoding (ADR 0039); then the first page |
 | `filter_expr` | Filter-box text | `FilterExpr::parse`, type checks, evaluation on every fixture column type, filtered scan with statistics pruning |
 | `sql_query` | SQL-workspace text | `SqlAst::parse` → logical plan → `Planner::plan` → the matching aggregate/sort/filter/window read, then formatting |
 

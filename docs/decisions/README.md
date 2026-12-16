@@ -65,3 +65,4 @@ What gets easier, what gets harder, what we must keep doing because of this.
 | [0037](0037-updates-from-github-releases.md) | PAVI updates itself from GitHub releases, only when asked, after checking the SHA-256 |
 | [0038](0038-delta-tables.md) | A Delta table's folder is read through its log, as its newest version; features that would show wrong rows, and Iceberg tables, are refused |
 | [0039](0039-deletion-vectors.md) | Rows a Delta deletion vector deletes are left out where rows are read, so row numbers and counts everywhere are those of live rows |
+| [0040](0040-delta-column-mapping.md) | A Delta table's columns are found in each file by physical name or field ID when it opens; nested columns take the type its log gives |

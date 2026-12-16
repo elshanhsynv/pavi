@@ -88,7 +88,7 @@ pavi-cli --man > ~/.local/share/man/man1/pavi-cli.1         # then: man pavi-cli
 ## Limits
 
 - Up to 16 tabs. A folder opens at most 4,096 files, found within 16 folder levels.
-- Delta tables with column mapping or files outside their folder are refused with the reason, as are Iceberg tables, rather than shown with rows they no longer have.
+- Delta tables with files outside their folder, or with features PAVI doesn't know, are refused with the reason, as are Iceberg tables, rather than shown with rows they no longer have.
 - CSV, JSON, Arrow and Excel files are first read into a temporary Parquet file of at most 32 GiB. ORC and Feather v1 are not supported.
 - One side of a SQL join must fit in memory after its filters (1,000,000 rows).
 - An Excel export holds one sheet of at most 1,048,575 rows.
