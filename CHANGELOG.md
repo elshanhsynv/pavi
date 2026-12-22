@@ -12,6 +12,7 @@ matches the tag as the GitHub Release notes, so write entries for users.
 - Open a Delta Lake table by its folder. PAVI reads the table's log and shows its newest version, with the partition columns as the dates, numbers or text the table says they are. The Inspector and `pavi-cli` show the version, and PAVI offers a reload when a new one is committed. Rows deleted through deletion vectors are left out everywhere, and the Inspector and `pavi-cli` say how many. Renamed and dropped columns (column mapping) show as the table has them now, inside nested columns too. Tables with files outside their folder can't be read yet, and say so.
 
 ### Changed
+- The first rows of a remote Parquet file with many row groups show much sooner. PAVI used to make one request for each row group before it showed any row; it now asks only for what it reads.
 - An Iceberg table's folder is refused with a message, because it can also hold files with rows the table no longer has. Its Parquet files still open one at a time.
 
 ### Fixed

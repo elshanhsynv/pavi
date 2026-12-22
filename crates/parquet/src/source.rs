@@ -219,8 +219,8 @@ pub struct ParquetSource {
     partition_columns: Vec<PartitionColumn>,
     cache: Mutex<PageCache>,
     /// `(row group, leaf column)` chunks whose dictionary page header passed
-    /// [`ParquetSource::check_dictionary_pages`].
-    checked_dictionaries: Mutex<HashSet<(usize, usize)>>,
+    /// [`read::CheckedFile`].
+    checked_dictionaries: Arc<Mutex<HashSet<(usize, usize)>>>,
     /// The format of the file opened; not Parquet when it was converted.
     format: FileFormat,
     /// The temporary Parquet copy of a CSV, JSON or Arrow file (ADR 0007),

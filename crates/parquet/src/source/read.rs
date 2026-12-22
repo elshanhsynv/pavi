@@ -4,6 +4,14 @@
 use super::scan::{RowMap, ScanRun};
 use super::*;
 use arrow_array::builder::BooleanBufferBuilder;
+use parquet::{
+    errors::ParquetError,
+    file::{
+        metadata::ColumnChunkMetaData,
+        reader::{ChunkReader, Length},
+    },
+};
+use std::io::Read;
 
 /// Pulls record batches from the Parquet decoder and turns a decoder panic into an error.
 ///
@@ -50,21 +58,86 @@ const MAX_DICTIONARY_PAGE_BYTES: i64 = 256 * 1024 * 1024;
 /// Page headers are usually under 100 bytes; the read starts here and grows if needed.
 const PAGE_HEADER_FIRST_READ_BYTES: u64 = 1024;
 
-/// Checks the first page of a column chunk if it is a dictionary page.
+/// Where the parquet crate starts to read a column chunk (`byte_range`, which panics
+/// on a negative offset).
+fn chunk_start(column: &ColumnChunkMetaData) -> Option<u64> {
+    let start = column
+        .dictionary_page_offset()
+        .unwrap_or(column.data_page_offset());
+    u64::try_from(start).ok()
+}
+
+/// A file as the decoder reads it, which rejects dictionary pages whose header claims
+/// more values than the page can hold.
+///
+/// The parquet crate sizes the dictionary from the header's `num_values` before decoding
+/// (`DictDecoder::set_dict`), so a 20-byte page claiming 1.5 billion values allocates
+/// gigabytes, and a failed allocation aborts the process. Each chunk is checked once, when
+/// the decoder starts to read it: doing them all first would cost a request per chunk of a
+/// remote file before its first row.
+pub(super) struct CheckedFile {
+    file: Handle,
+    metadata: Arc<ParquetMetaData>,
+    first_row_group: usize,
+    /// From [`ParquetSource::unchecked_chunks`]: row groups of this file, and leaf columns.
+    unchecked: HashMap<u64, Vec<(usize, usize)>>,
+    checked: Arc<Mutex<HashSet<(usize, usize)>>>,
+}
+
+impl CheckedFile {
+    fn check(&self, start: u64) -> parquet::errors::Result<()> {
+        let poisoned = |_| ParquetError::General("dictionary check lock poisoned".to_owned());
+        for &(group, leaf) in self.unchecked.get(&start).into_iter().flatten() {
+            let key = (self.first_row_group + group, leaf);
+            if self.checked.lock().map_err(poisoned)?.contains(&key) {
+                continue;
+            }
+            check_dictionary_page(
+                &self.file,
+                start,
+                self.metadata.row_group(group).column(leaf),
+            )?;
+            self.checked.lock().map_err(poisoned)?.insert(key);
+        }
+        Ok(())
+    }
+}
+
+impl Length for CheckedFile {
+    fn len(&self) -> u64 {
+        self.file.len()
+    }
+}
+
+impl ChunkReader for CheckedFile {
+    type T = <Handle as ChunkReader>::T;
+
+    fn get_read(&self, start: u64) -> parquet::errors::Result<Self::T> {
+        self.check(start)?;
+        self.file.get_read(start)
+    }
+
+    fn get_bytes(&self, start: u64, length: usize) -> parquet::errors::Result<bytes::Bytes> {
+        self.check(start)?;
+        self.file.get_bytes(start, length)
+    }
+}
+
+/// Checks the first page of a column chunk, which starts at `offset`, if it is a
+/// dictionary page.
 /// Anything this can't read or decode is left for the parquet crate to report.
 fn check_dictionary_page(
     file: &Handle,
-    column: &parquet::file::metadata::ColumnChunkMetaData,
-) -> Result<()> {
-    use parquet::file::reader::{ChunkReader, Length};
-
-    let offset = column
-        .dictionary_page_offset()
-        .unwrap_or(column.data_page_offset());
-    let (Ok(offset), Ok(chunk)) = (
-        u64::try_from(offset),
-        u64::try_from(column.compressed_size()),
-    ) else {
+    offset: u64,
+    column: &ColumnChunkMetaData,
+) -> parquet::errors::Result<()> {
+    let malformed = |what: String| {
+        Err(ParquetError::General(format!(
+            "malformed Parquet data in column {}: {what}",
+            column.column_path()
+        )))
+    };
+    let Ok(chunk) = u64::try_from(column.compressed_size()) else {
         return Ok(());
     };
     // Read more until the header decodes, up to the whole chunk, so padding a header with
@@ -72,7 +145,9 @@ fn check_dictionary_page(
     let limit = chunk.min(file.len().saturating_sub(offset));
     let mut len = PAGE_HEADER_FIRST_READ_BYTES.min(limit);
     let sizes = loop {
-        let header = file.get_bytes(offset, usize::try_from(len)?)?;
+        // Read as the decoder reads it next, so a remote file is asked only once.
+        let mut header = Vec::new();
+        file.get_read(offset)?.take(len).read_to_end(&mut header)?;
         if let Some(sizes) = crate::footer::page_header_sizes(&header) {
             break sizes;
         }
@@ -88,9 +163,9 @@ fn check_dictionary_page(
         return Ok(());
     };
     if bytes > MAX_DICTIONARY_PAGE_BYTES {
-        bail!(
+        return malformed(format!(
             "dictionary page is {bytes} bytes, over PAVI's {MAX_DICTIONARY_PAGE_BYTES}-byte limit"
-        );
+        ));
     }
     // Smallest PLAIN encoding of one dictionary value, in bits.
     let bits_per_value: i64 = match column.column_type() {
@@ -105,7 +180,9 @@ fn check_dictionary_page(
     };
     let needed_bits = values.saturating_mul(bits_per_value);
     if values < 0 || bytes < 0 || needed_bits > bytes.saturating_mul(8) {
-        bail!("dictionary page claims {values} values but holds only {bytes} bytes");
+        return malformed(format!(
+            "dictionary page claims {values} values but holds only {bytes} bytes"
+        ));
     }
     Ok(())
 }
@@ -444,9 +521,14 @@ impl ParquetSource {
         row_groups: Vec<usize>,
         selection: Option<RowSelection>,
     ) -> Result<GuardedReader<parquet::arrow::arrow_reader::ParquetRecordBatchReader>> {
-        let file = source_file.open()?;
         let parquet_columns = self.decoded_columns(projection, source_file);
-        self.check_dictionary_pages(&file, source_file, &parquet_columns, &row_groups)?;
+        let file = CheckedFile {
+            file: source_file.open()?,
+            metadata: Arc::clone(&source_file.metadata),
+            first_row_group: source_file.first_row_group,
+            unchecked: self.unchecked_chunks(source_file, &parquet_columns, &row_groups)?,
+            checked: Arc::clone(&self.checked_dictionaries),
+        };
         let builder = ParquetRecordBatchReaderBuilder::new_with_metadata(
             file,
             source_file.arrow_metadata.clone(),
@@ -464,51 +546,37 @@ impl ParquetSource {
         Ok(GuardedReader::new(builder.build()?))
     }
 
-    /// Rejects dictionary pages whose header claims more values than the page can hold.
-    ///
-    /// The parquet crate sizes the dictionary from the header's `num_values` before decoding
-    /// (`DictDecoder::set_dict`), so a 20-byte page claiming 1.5 billion values allocates
-    /// gigabytes, and a failed allocation aborts the process. Each chunk is checked once.
-    fn check_dictionary_pages(
+    /// The column chunks `reader_for` decodes that no reader has checked yet, by the
+    /// offset they start at. Chunks of a malformed file may share one.
+    fn unchecked_chunks(
         &self,
-        file: &Handle,
         source_file: &SourceFile,
         root_columns: &[usize],
         row_groups: &[usize],
-    ) -> Result<()> {
+    ) -> Result<HashMap<u64, Vec<(usize, usize)>>> {
         let schema = source_file.metadata.file_metadata().schema_descr();
         let leaves: Vec<usize> = (0..schema.num_columns())
             .filter(|&leaf| root_columns.contains(&schema.get_column_root_idx(leaf)))
             .collect();
+        let checked = self
+            .checked_dictionaries
+            .lock()
+            .map_err(|_| anyhow!("dictionary check lock poisoned"))?;
+        let mut unchecked: HashMap<_, Vec<_>> = HashMap::new();
         for &group in row_groups {
             let Some(row_group) = source_file.metadata.row_groups().get(group) else {
                 continue;
             };
             for &leaf in &leaves {
-                let key = (source_file.first_row_group + group, leaf);
-                let already = self
-                    .checked_dictionaries
-                    .lock()
-                    .map_err(|_| anyhow!("dictionary check lock poisoned"))?
-                    .contains(&key);
-                if already {
-                    continue;
+                let start = row_group.columns().get(leaf).and_then(chunk_start);
+                if let Some(start) = start
+                    && !checked.contains(&(source_file.first_row_group + group, leaf))
+                {
+                    unchecked.entry(start).or_default().push((group, leaf));
                 }
-                if let Some(column) = row_group.columns().get(leaf) {
-                    check_dictionary_page(file, column).with_context(|| {
-                        format!(
-                            "malformed Parquet data in column {} of row group {group}",
-                            column.column_path()
-                        )
-                    })?;
-                }
-                self.checked_dictionaries
-                    .lock()
-                    .map_err(|_| anyhow!("dictionary check lock poisoned"))?
-                    .insert(key);
             }
         }
-        Ok(())
+        Ok(unchecked)
     }
 
     pub(super) fn concat_or_empty(
