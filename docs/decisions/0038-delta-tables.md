@@ -20,4 +20,4 @@ A Delta Lake table is a folder of Parquet files plus `_delta_log`, which says wh
 ## Consequences
 - A Delta table shows the rows its other readers show, or an error that says why not.
 - Iceberg folders that never had rows removed used to open correctly and are now refused, because the folder alone can't tell them apart.
-- Older versions ("time travel") and remote tables aren't covered: remote folders can't be listed yet.
+- Older versions ("time travel") aren't covered. Remote tables are since ADR 0041.

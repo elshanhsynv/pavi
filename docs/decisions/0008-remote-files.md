@@ -1,6 +1,6 @@
 # 0008. Remote files over blocking HTTP range requests
 
-- Status: accepted, amended by [0015](0015-interruptible-remote-requests.md)
+- Status: accepted, amended by [0015](0015-interruptible-remote-requests.md) and [0041](0041-remote-folders.md)
 - Date: 2026-11-12
 
 ## Context
@@ -18,7 +18,7 @@ Much Parquet data lives in object storage (Amazon S3 and S3-compatible stores, G
   - `az://`: `AZURE_STORAGE_SAS_TOKEN` appended to the request, or anonymous.
   - Pre-signed `https://` URLs (S3, GCS signed URLs, Azure SAS URLs) work as they are.
 - URLs are not changed into local paths. A URL with a query string (it may carry a signature or token) is not saved in the recent list or the session.
-- Remote folders (prefix listings) are not supported; one object is one dataset.
+- Remote folders (prefix listings) are not supported; one object is one dataset. (Folders on S3, Google Cloud Storage and Azure are since ADR 0041.)
 
 ## Consequences
 - Opening a large remote Parquet file costs a few requests for the footer; scrolling and filtering download only the column chunks they read, as a local read would read them from disk. Whole-file scans (sorts, aggregates) download the projected columns once per scan, so they are as slow as the network.
