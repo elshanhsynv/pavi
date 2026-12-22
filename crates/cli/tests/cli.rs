@@ -471,3 +471,48 @@ fn a_remote_folder_reads_like_the_local_one() {
     copy(1, "plain/day=2024-01-01/z.parquet");
     assert_eq!(count("s3://lake/plain/day=2024-01-01/"), first + 1);
 }
+
+/// Checking the dictionaries of a file must not cost a request for each row group
+/// before the first row.
+#[test]
+fn a_remote_preview_reads_only_the_row_groups_it_shows() {
+    let bucket = tempfile::tempdir().unwrap();
+    let path = bucket.path().join("groups.parquet");
+    // 40 row groups of 8,000 scattered numbers: about 5 MB, read 1 MB at a time.
+    let group = |group: i64| {
+        let ids = (0..8_000)
+            .map(|row| (group * 8_000 + row).wrapping_mul(0x9E37_79B9_7F4A_7C15_u64.cast_signed()));
+        let ids = Arc::new(Int64Array::from_iter_values(ids)) as ArrayRef;
+        RecordBatch::try_from_iter(vec![("id", ids)]).unwrap()
+    };
+    let mut writer =
+        ArrowWriter::try_new(File::create(&path).unwrap(), group(0).schema(), None).unwrap();
+    for index in 0..40 {
+        writer.write(&group(index)).unwrap();
+        writer.flush().unwrap();
+    }
+    writer.close().unwrap();
+
+    let (endpoint, requests) = object_store(bucket.path().to_owned());
+    let count = |arguments: &[&str]| {
+        let before = requests.load(Ordering::Relaxed);
+        let output = pavi_cli()
+            .arg("s3://lake/groups.parquet")
+            .args(arguments)
+            .env("AWS_ENDPOINT_URL", &endpoint)
+            .env("AWS_ACCESS_KEY_ID", "key")
+            .env("AWS_SECRET_ACCESS_KEY", "secret")
+            .env("AWS_REGION", "eu-north-1")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", stderr(&output));
+        (stdout(&output), requests.load(Ordering::Relaxed) - before)
+    };
+    let (_, open) = count(&["--count"]);
+    let (rows, preview) = count(&["--head", "2", "--format", "csv"]);
+    assert_eq!(rows.lines().count(), 3);
+    assert!(preview <= open + 3, "{preview} requests, {open} to open");
+    let (rows, _) = count(&["--format", "csv"]);
+    let local = run(&[text(&path), "--format", "csv"]);
+    assert!(rows == stdout(&local), "the remote rows differ");
+}

@@ -122,22 +122,24 @@ fn rejects_dictionary_pages_claiming_more_values_than_bytes() {
     let values: ArrayRef = Arc::new(Int32Array::from(vec![7, 8, 7, 8]));
     let mut writer =
         ArrowWriter::try_new(File::create(&path).unwrap(), schema.clone(), None).unwrap();
-    writer
-        .write(&RecordBatch::try_new(schema, vec![values]).unwrap())
-        .unwrap();
+    let batch = RecordBatch::try_new(schema, vec![values]).unwrap();
+    for _ in 0..2 {
+        writer.write(&batch).unwrap();
+        writer.flush().unwrap();
+    }
     writer.close().unwrap();
     let source = ParquetSource::open(&path).unwrap();
-    assert_eq!(
+    let rows = |source: &ParquetSource, count| {
         source
-            .read_window(0, 4, &Projection::all(1))
-            .unwrap()
-            .num_rows(),
-        4
-    );
+            .read_window(0, count, &Projection::all(1))
+            .map(|batch| batch.num_rows())
+    };
+    assert_eq!(rows(&source, 8).unwrap(), 8);
 
     // PageHeader … 7: DictionaryPageHeader { 1: num_values = 2 } is `4C 15 04`. Claim 63
     // values instead (zigzag 0x7E keeps the byte length) in a page that holds 8 bytes.
-    let column = source.files[0].metadata.row_group(0).column(0);
+    // The second row group's page, which one reader reaches after the first's.
+    let column = source.files[0].metadata.row_group(1).column(0);
     let offset = usize::try_from(column.dictionary_page_offset().unwrap()).unwrap();
     let mut bytes = std::fs::read(&path).unwrap();
     let at = offset
@@ -149,12 +151,15 @@ fn rejects_dictionary_pages_claiming_more_values_than_bytes() {
     std::fs::write(&path, bytes).unwrap();
 
     let source = ParquetSource::open(&path).unwrap();
-    let error = source.read_window(0, 4, &Projection::all(1)).unwrap_err();
-    let message = format!("{error:#}");
-    assert!(
-        message.contains("dictionary page claims 63 values but holds only 8 bytes"),
-        "{message}"
-    );
+    assert_eq!(rows(&source, 4).unwrap(), 4);
+    // Again: a chunk that failed is not taken for checked.
+    for _ in 0..2 {
+        let message = format!("{:#}", rows(&source, 8).unwrap_err());
+        assert!(
+            message.contains("dictionary page claims 63 values but holds only 8 bytes"),
+            "{message}"
+        );
+    }
 }
 
 #[test]

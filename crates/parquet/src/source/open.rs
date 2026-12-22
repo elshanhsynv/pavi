@@ -658,7 +658,7 @@ impl ParquetSource {
             file_columns,
             partition_columns,
             cache: Mutex::new(PageCache::default()),
-            checked_dictionaries: Mutex::new(HashSet::new()),
+            checked_dictionaries: Arc::default(),
             format: FileFormat::Parquet,
             converted: None,
             temporary: None,

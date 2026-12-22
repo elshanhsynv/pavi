@@ -2,8 +2,8 @@
 
 use super::*;
 
-/// A scan stops adding row groups to one reader's run past this many rows, so the
-/// up-front dictionary checks of a run stay small when a filtered page ends early.
+/// A scan stops adding row groups to one reader's run past this many rows, so few
+/// page indexes are read for nothing when a filtered page ends early.
 const SCAN_RUN_ROWS: u64 = 1 << 20;
 
 /// Consecutive row groups of one file that a scan reads with one reader.

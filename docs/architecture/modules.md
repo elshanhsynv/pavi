@@ -52,7 +52,7 @@ crates/parquet/src/            (parquet_reader)
 ├── source.rs       ParquetSource, its files and handles, accessors; Cancelled
 ├── source/
 │   ├── open.rs     open*, from_files: local and remote files, folders, converted files
-│   ├── read.rs     read_page/window, readers, decoding, dictionary-page checks, GuardedReader
+│   ├── read.rs     read_page/window, readers, decoding, CheckedFile (dictionary-page checks), GuardedReader
 │   ├── find.rs     find_text (ADR 0022)
 │   ├── scan.rs     filtered reads, ScanCursor, FilteredWindow, match counts, row-group pruning
 │   ├── sorted.rs   read_sorted, SortOutput, check_sort
