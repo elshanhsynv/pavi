@@ -10,14 +10,16 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use arrow_array::types::Date32Type;
 use arrow_array::{ArrayRef, Int64Array, StringArray, UInt32Array, new_null_array};
 use arrow_cast::{CastOptions, cast_with_options, parse::Parser};
 use arrow_schema::{DataType, Field, Schema};
 use parquet::{data_type::ByteArray, file::statistics::Statistics};
 
-use crate::{change::FolderStamp, deletion_vector::DeletionVector, delta, source::Cancelled};
+use crate::{
+    change::FolderStamp, deletion_vector::DeletionVector, delta, remote, source::Cancelled,
+};
 
 /// Parquet files one folder dataset may hold. Each file's footer stays in memory.
 pub const MAX_DATASET_FILES: usize = 4_096;
@@ -39,6 +41,8 @@ pub(crate) struct FoundFile {
     pub(crate) partitions: Vec<(String, Option<String>)>,
     /// The rows of it that a Delta table no longer holds (ADR 0039).
     pub(crate) deletion_vector: Option<DeletionVector>,
+    /// Its size, when listing a remote folder gave it.
+    pub(crate) size: Option<u64>,
 }
 
 /// What a dataset folder holds: its Parquet files, and every folder searched,
@@ -68,7 +72,11 @@ pub(crate) fn find_files(root: &Path, cancelled: &dyn Fn() -> bool) -> Result<Li
         folders: Vec::new(),
     };
     let mut entries = 0_usize;
-    walk(root, 0, &[], &mut listing, &mut entries, cancelled)?;
+    if remote::is_remote(root) {
+        list_remote(root, &mut listing, cancelled)?;
+    } else {
+        walk(root, 0, &[], &mut listing, &mut entries, cancelled)?;
+    }
     let files = &listing.files;
     let Some(first) = files.first() else {
         bail!(
@@ -123,10 +131,7 @@ fn walk(
     {
         *entries += 1;
         if *entries > MAX_FOLDER_ENTRIES {
-            bail!(
-                "this folder holds more than {MAX_FOLDER_ENTRIES} entries; open the \
-                 folder that holds the dataset itself"
-            );
+            return Err(too_many_entries());
         }
         let entry = entry.with_context(|| format!("list folder {}", folder.display()))?;
         children.push(entry.path());
@@ -162,10 +167,97 @@ fn walk(
                 path,
                 partitions: partitions.to_vec(),
                 deletion_vector: None,
+                size: None,
             });
         }
     }
     Ok(())
+}
+
+/// [`walk`] for a remote folder, whose listing holds every object below it.
+fn list_remote(root: &Path, listing: &mut Listing, cancelled: &dyn Fn() -> bool) -> Result<()> {
+    let mut objects = remote::list(root, MAX_FOLDER_ENTRIES + 1, cancelled)?;
+    if objects.len() > MAX_FOLDER_ENTRIES {
+        return Err(too_many_entries());
+    }
+    // In the order of a walk, which compares names a folder at a time.
+    objects.sort_by(|left, right| left.name.split('/').cmp(right.name.split('/')));
+    let below = |folders: &[&str]| {
+        let folders = folders.iter().map(|name| format!("{name}/"));
+        PathBuf::from(format!("{}{}", root.display(), folders.collect::<String>()))
+    };
+    for (index, object) in objects.iter().enumerate() {
+        let names = object.name.split('/').collect::<Vec<_>>();
+        let Some((file, folders)) = names.split_last() else {
+            continue;
+        };
+        let hidden = |name: &&str| name.starts_with(['.', '_']);
+        if let Some(at) = folders.iter().position(hidden) {
+            if folders[at] == delta::LOG_FOLDER {
+                return Err(delta_inside(&below(&folders[..at])));
+            }
+            continue;
+        }
+        if let Some((&"metadata", table)) = folders.split_last()
+            && file.ends_with(".metadata.json")
+        {
+            return Err(iceberg(&below(table)));
+        }
+        let parquet = Path::new(file)
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("parquet"));
+        // Some stores list a folder too, as an empty object of the same name.
+        let is_folder = object.size == 0
+            && objects.get(index + 1).is_some_and(|next| {
+                next.name
+                    .strip_prefix(&object.name)
+                    .is_some_and(|rest| rest.starts_with('/'))
+            });
+        if hidden(file) || !parquet || is_folder {
+            continue;
+        }
+        if folders.len() > MAX_FOLDER_DEPTH {
+            bail!(
+                "{} is more than {MAX_FOLDER_DEPTH} folders deep",
+                below(folders).display()
+            );
+        }
+        if listing.files.len() >= MAX_DATASET_FILES {
+            bail!("this folder holds more than {MAX_DATASET_FILES} Parquet files");
+        }
+        listing.files.push(FoundFile {
+            path: PathBuf::from(format!("{}{}", root.display(), object.name)),
+            partitions: folders
+                .iter()
+                .filter_map(|name| parse_partition(name))
+                .collect(),
+            deletion_vector: None,
+            size: Some(object.size),
+        });
+    }
+    Ok(())
+}
+
+fn too_many_entries() -> anyhow::Error {
+    anyhow!(
+        "this folder holds more than {MAX_FOLDER_ENTRIES} entries; open the \
+         folder that holds the dataset itself"
+    )
+}
+
+fn delta_inside(folder: &Path) -> anyhow::Error {
+    anyhow!(
+        "{} is a Delta table; open that folder itself to read the rows it holds now",
+        folder.display()
+    )
+}
+
+fn iceberg(folder: &Path) -> anyhow::Error {
+    anyhow!(
+        "{} is an Iceberg table, which PAVI can't read yet: its folder can also hold \
+         files with rows the table no longer has. Its Parquet files open one at a time",
+        folder.display()
+    )
 }
 
 /// Refuses `folder` when its entry `name` shows it to be a Delta or Iceberg table:
@@ -173,10 +265,7 @@ fn walk(
 /// its metadata says which. (A Delta table opened itself never gets here.)
 fn check_not_table(folder: &Path, name: &str, path: &Path) -> Result<()> {
     if name == delta::LOG_FOLDER && path.is_dir() {
-        bail!(
-            "{} is a Delta table; open that folder itself to read the rows it holds now",
-            folder.display()
-        );
+        return Err(delta_inside(folder));
     }
     if name == "metadata" && path.is_dir() {
         let described = std::fs::read_dir(path)
@@ -190,11 +279,7 @@ fn check_not_table(folder: &Path, name: &str, path: &Path) -> Result<()> {
                     .ends_with(".metadata.json")
             });
         if described {
-            bail!(
-                "{} is an Iceberg table, which PAVI can't read yet: its folder can also hold \
-                 files with rows the table no longer has. Its Parquet files open one at a time",
-                folder.display()
-            );
+            return Err(iceberg(folder));
         }
     }
     Ok(())
@@ -447,6 +532,7 @@ mod tests {
                 .map(|(key, value)| (key.to_string(), value.map(str::to_string)))
                 .collect(),
             deletion_vector: None,
+            size: None,
         };
         let files = vec![
             file(&[Some("2023"), Some("1")]),

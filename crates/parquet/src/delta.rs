@@ -27,6 +27,7 @@ use crate::{
     },
     deletion_vector::{DeletionVector, vector_id},
     page::PAGE_LEN,
+    remote,
     source::{Cancelled, ParquetSource},
 };
 
@@ -61,7 +62,11 @@ pub(crate) struct DeltaTable {
 /// right inside the table's, whose name may be random with column mapping, or one
 /// below its `key=value` folders. `_delta_log` and the like hold other files.
 pub(crate) fn table_above(folder: &Path) -> Option<PathBuf> {
-    let folder = std::path::absolute(folder).ok()?;
+    let folder = if remote::is_remote(folder) {
+        folder.to_path_buf()
+    } else {
+        std::path::absolute(folder).ok()?
+    };
     let mut current = folder.as_path();
     loop {
         let name = current.file_name()?.to_string_lossy();
@@ -69,11 +74,32 @@ pub(crate) fn table_above(folder: &Path) -> Option<PathBuf> {
             return None;
         }
         current = current.parent()?;
-        if current.join(LOG_FOLDER).is_dir() {
-            return Some(current.to_path_buf());
+        // A bucket has nothing above it; what can't be listed isn't a table.
+        let table = if remote::is_remote(&folder) {
+            remote::as_folder(current)?
+        } else {
+            current.to_path_buf()
+        };
+        if is_table(&table).unwrap_or(false) {
+            return Some(table);
         }
         parse_partition(&name)?;
     }
+}
+
+/// Whether the folder `root` has a Delta log.
+pub(crate) fn is_table(root: &Path) -> Result<bool> {
+    let log = log_folder(root);
+    if remote::is_remote(root) {
+        return Ok(!remote::list(&log, 1, &|| false)?.is_empty());
+    }
+    Ok(log.is_dir())
+}
+
+/// A remote folder's URL ends with `/`, so that names can be joined to it.
+fn log_folder(root: &Path) -> PathBuf {
+    let slash = if remote::is_remote(root) { "/" } else { "" };
+    root.join(format!("{LOG_FOLDER}{slash}"))
 }
 
 /// Reads the log of the table in `root`.
@@ -82,7 +108,7 @@ pub(crate) fn read_table(root: &Path, cancelled: &dyn Fn() -> bool) -> Result<De
 }
 
 fn read_log(root: &Path, cancelled: &dyn Fn() -> bool) -> Result<DeltaTable> {
-    let folder = root.join(LOG_FOLDER);
+    let folder = log_folder(root);
     let stamp = FolderStamp::of(&folder);
     let listing = LogListing::read(&folder)?;
     let checkpoint = listing.newest_checkpoint();
@@ -98,7 +124,7 @@ fn read_log(root: &Path, cancelled: &dyn Fn() -> bool) -> Result<DeltaTable> {
         // Sidecars hold the file list of a "V2" checkpoint.
         for name in std::mem::take(&mut state.sidecars) {
             let name = relative_path(&name)?;
-            state.read_checkpoint_file(&folder.join("_sidecars").join(name), cancelled)?;
+            state.read_checkpoint_file(&folder.join("_sidecars/").join(name), cancelled)?;
         }
         version = Some(at);
     }
@@ -133,6 +159,17 @@ struct LogListing {
 impl LogListing {
     fn read(folder: &Path) -> Result<Self> {
         let mut listing = Self::default();
+        if remote::is_remote(folder) {
+            let objects = remote::list(folder, MAX_FOLDER_ENTRIES + 1, &|| false)?;
+            if objects.len() > MAX_FOLDER_ENTRIES {
+                bail!("its log holds more than {MAX_FOLDER_ENTRIES} files");
+            }
+            // Names below other folders (`_sidecars`) are none it knows.
+            for object in objects {
+                listing.add(&object.name, folder.join(&object.name));
+            }
+            return Ok(listing);
+        }
         let entries = std::fs::read_dir(folder)
             .with_context(|| format!("list folder {}", folder.display()))?;
         for (index, entry) in entries.enumerate() {
@@ -269,8 +306,7 @@ impl State {
     /// Reads one action per line.
     fn read_json_file(&mut self, path: &Path) -> Result<()> {
         let mut bytes = Vec::new();
-        std::fs::File::open(path)
-            .with_context(|| format!("open {}", path.display()))?
+        remote::open_any(path)?
             // One byte more than allowed, so a longer file is noticed.
             .take(self.bytes_left.saturating_add(1))
             .read_to_end(&mut bytes)
@@ -462,6 +498,7 @@ impl State {
                     path: root.join(relative_path(&path)?),
                     partitions,
                     deletion_vector,
+                    size: None,
                 })
             })
             .collect::<Result<Vec<_>>>()?;

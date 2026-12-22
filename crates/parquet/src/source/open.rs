@@ -95,7 +95,7 @@ struct FolderFiles {
 
 impl FolderFiles {
     fn find(path: &Path, cancelled: &dyn Fn() -> bool) -> Result<Self> {
-        if path.join(delta::LOG_FOLDER).is_dir() {
+        if delta::is_table(path)? {
             let table = delta::read_table(path, cancelled)?;
             return Ok(Self {
                 files: table.files,
@@ -164,6 +164,18 @@ fn merge_table_columns(
     Ok((merged, shapes))
 }
 
+/// Refuses to read a folder as anything but Parquet files.
+fn check_folder_format(path: &Path, format: Option<FileFormat>) -> Result<()> {
+    if let Some(format) = format.filter(|format| *format != FileFormat::Parquet) {
+        bail!(
+            "{} is a folder, which is read as Parquet files, not as {}",
+            path.display(),
+            format.name()
+        );
+    }
+    Ok(())
+}
+
 /// Remote downloads go in `<temp>/pavi-download-<pid>-<n>/`.
 const DOWNLOAD_PREFIX: &str = "pavi-download-";
 
@@ -226,14 +238,8 @@ impl ParquetSource {
         let file_info = FileInfo::from(
             std::fs::metadata(&path).with_context(|| format!("open {}", path.display()))?,
         );
-        if file_info.is_dir
-            && let Some(format) = format.filter(|format| *format != FileFormat::Parquet)
-        {
-            bail!(
-                "{} is a folder, which is read as Parquet files, not as {}",
-                path.display(),
-                format.name()
-            );
+        if file_info.is_dir {
+            check_folder_format(&path, format)?;
         }
         let format = format.unwrap_or_else(|| FileFormat::from_path(&path));
         if !file_info.is_dir && format != FileFormat::Parquet {
@@ -252,9 +258,27 @@ impl ParquetSource {
             source.watch = Watch::Files(Vec::new());
             return Ok(source);
         }
-        let folder = FolderFiles::find(&path, &|| checkpoint(0.0))?;
+        let folder = path.clone();
+        Self::open_folder(path, &folder, file_info, checkpoint)
+    }
+
+    /// Opens every Parquet file in `root`, a local folder or the URL of a remote
+    /// one (ADR 0041), as the table `path`.
+    fn open_folder(
+        path: PathBuf,
+        root: &Path,
+        file_info: FileInfo,
+        checkpoint: &dyn Fn(f64) -> bool,
+    ) -> Result<Self> {
+        let folder = FolderFiles::find(root, &|| checkpoint(0.0))?;
+        let is_remote = remote::is_remote(root);
         let found = folder.files;
         let file_count = found.len().max(1);
+        let mut remote_files = if is_remote {
+            Some(remote::open_all(&found))
+        } else {
+            None
+        };
         let mut files = Vec::with_capacity(found.len());
         let mut metadata_bytes = 0_usize;
         let mut deleted_bytes_left = MAX_DELETED_ROWS_BYTES;
@@ -262,7 +286,11 @@ impl ParquetSource {
             if checkpoint(index as f64 / file_count as f64) {
                 return Err(Cancelled.into());
             }
-            let mut opened = open_file(Location::Local(file.path.clone()), &file.path)?;
+            let location = match remote_files.as_mut().and_then(Iterator::next) {
+                Some(object) => Location::Remote(Arc::new(object?)),
+                None => Location::Local(file.path.clone()),
+            };
+            let mut opened = open_file(location, &file.path)?;
             metadata_bytes =
                 metadata_bytes.saturating_add(opened.arrow_metadata.metadata().memory_size());
             if metadata_bytes > MAX_DATASET_METADATA_BYTES {
@@ -274,7 +302,7 @@ impl ParquetSource {
             }
             if let Some(vector) = &file.deletion_vector {
                 let deleted = vector
-                    .read(&path, &mut deleted_bytes_left)
+                    .read(root, &mut deleted_bytes_left)
                     .with_context(|| {
                         format!("read the deletion vector of {}", file.path.display())
                     })?;
@@ -294,7 +322,11 @@ impl ParquetSource {
             folder.partition_columns,
             folder.columns.as_ref(),
         )?;
-        source.watch = Watch::Files(folder.watched);
+        source.watch = if is_remote {
+            Watch::Nothing
+        } else {
+            Watch::Files(folder.watched)
+        };
         source.delta_version = folder.delta_version;
         Ok(source)
     }
@@ -353,7 +385,36 @@ impl ParquetSource {
             .to_str()
             .ok_or_else(|| anyhow!("the URL is not valid text"))?
             .to_owned();
-        let object = Arc::new(RemoteObject::open(&url)?);
+        let open_folder = |path: PathBuf, folder: &Path| {
+            check_folder_format(&path, format)?;
+            let file_info = FileInfo {
+                len: 0,
+                created: None,
+                modified: None,
+                is_dir: true,
+            };
+            Self::open_folder(path, folder, file_info, checkpoint)
+        };
+        let folder = remote::as_folder(&path);
+        if let Some(folder) = folder.as_ref().filter(|_| remote::is_folder(&path)) {
+            return open_folder(path, folder);
+        }
+        let object = match RemoteObject::open(&url) {
+            Ok(object) => Arc::new(object),
+            // Not an object: maybe a folder, written without the `/` at its end.
+            Err(error) => {
+                let folder = folder
+                    .filter(|_| error.downcast_ref::<remote::Missing>().is_some())
+                    .filter(|folder| {
+                        remote::list(folder, 1, &|| checkpoint(0.0))
+                            .is_ok_and(|objects| !objects.is_empty())
+                    });
+                return match folder {
+                    Some(folder) => open_folder(path, &folder),
+                    None => Err(error),
+                };
+            }
+        };
         let file_info = FileInfo {
             len: object.len(),
             created: None,

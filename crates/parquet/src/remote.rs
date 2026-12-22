@@ -1,5 +1,5 @@
 //! Files read over HTTP: `https://`, `http://`, `s3://`, `gs://` and `az://`
-//! URLs (ADR 0008).
+//! URLs (ADR 0008), and folders of `s3`, `gs` and `az` objects (ADR 0041).
 //!
 //! Requests are blocking. A Parquet object is read with `Range` requests
 //! through [`RemoteReader`], which implements the `parquet` crate's
@@ -13,12 +13,12 @@
 
 use std::{
     cell::RefCell,
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     fs::File,
-    io::{Read, Write},
+    io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, OnceLock,
+        Arc, LazyLock, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
@@ -33,10 +33,15 @@ use parquet::{
 };
 use ring::{digest, hmac};
 
-use crate::source::Cancelled;
+use crate::{dataset::percent_decode, source::Cancelled};
 
-/// Fetched byte ranges kept per remote object, so paging through a row group
-/// doesn't download its column chunks again.
+mod folder;
+
+pub(crate) use folder::{as_folder, is_folder, list, open_all};
+
+/// Fetched byte ranges kept per remote object, or for all of a remote folder's
+/// objects together, so paging through a row group doesn't download its column
+/// chunks again.
 pub const REMOTE_CACHE_BYTES: usize = 256 * 1024 * 1024;
 /// Larger ranges are fetched but not kept.
 pub const MAX_CACHED_RANGE_BYTES: usize = 128 * 1024 * 1024;
@@ -198,6 +203,8 @@ struct Target {
     host: String,
     /// The URL's path, percent-encoded, starting with `/`.
     path: String,
+    /// The query of a listing, its names in order as signing needs them.
+    query: String,
     auth: Auth,
     headers: Vec<(String, String)>,
     /// S3 answers a request to the wrong region with a redirect that has no
@@ -211,8 +218,25 @@ pub(crate) struct RemoteObject {
     length: u64,
     modified: Option<SystemTime>,
     ranges: bool,
-    cache: Mutex<RangeCache>,
+    /// Tells its ranges from those of others in the same cache.
+    id: u64,
+    cache: SharedCache,
 }
+
+/// A range cache, shared by the objects of one folder.
+pub(crate) type SharedCache = Arc<Mutex<RangeCache>>;
+
+/// An object that isn't there, or is empty: its URL may name a folder instead.
+#[derive(Debug)]
+pub(crate) struct Missing(String);
+
+impl std::fmt::Display for Missing {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Missing {}
 
 impl std::fmt::Debug for RemoteObject {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -226,26 +250,29 @@ impl std::fmt::Debug for RemoteObject {
 impl RemoteObject {
     /// Finds the object at `url` and its size with a one-byte range request.
     pub(crate) fn open(url: &str) -> Result<Self> {
-        let url = url.to_owned();
-        run_request(move |stop| Self::probe(&url, stop), &|| false)
+        Self::open_in(url, 1, SharedCache::default())
     }
 
-    fn probe(url: &str, stop: &dyn Fn() -> bool) -> Result<Self> {
-        let mut target = resolve(url, &Environment::from_process())?;
-        let mut probe = request(&target, Some((0, 0)), stop)?;
-        // S3 answers a request to the wrong region with the bucket's region.
-        if let Some(region) = probe
-            .headers()
-            .get("x-amz-bucket-region")
-            .and_then(|value| value.to_str().ok())
-            .filter(|_| matches!(probe.status().as_u16(), 301 | 400))
-            .map(str::to_owned)
-        {
-            let mut environment = Environment::from_process();
-            environment.region = Some(region);
-            target = resolve(url, &environment)?;
-            probe = request(&target, Some((0, 0)), stop)?;
+    /// Like [`Self::open`], asking for the first `head` bytes, which are cached.
+    fn open_in(url: &str, head: u64, cache: SharedCache) -> Result<Self> {
+        let url = url.to_owned();
+        run_request(move |stop| Self::probe(&url, head, cache, stop), &|| false)
+    }
+
+    fn new(target: Target, length: u64, cache: SharedCache) -> Self {
+        static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+        Self {
+            target,
+            length,
+            modified: None,
+            ranges: true,
+            id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+            cache,
         }
+    }
+
+    fn probe(url: &str, head: u64, cache: SharedCache, stop: &dyn Fn() -> bool) -> Result<Self> {
+        let (target, probe) = first_request(url, "", Some((0, head - 1)), stop)?;
         let status = probe.status().as_u16();
         check_status(status, url, &target)?;
         let header = |name: &str| {
@@ -272,13 +299,32 @@ impl RemoteObject {
                 false,
             ),
         };
-        Ok(Self {
-            target,
-            length,
-            modified,
-            ranges,
-            cache: Mutex::new(RangeCache::default()),
-        })
+        let mut object = Self::new(target, length, cache);
+        object.modified = modified;
+        object.ranges = ranges;
+        if ranges {
+            let limit = usize::try_from(head.min(length))?;
+            let body = probe.into_body().into_with_config().limit(head + 1);
+            object.keep(0, read_body(body.reader(), limit, stop)?.into())?;
+        }
+        Ok(object)
+    }
+
+    fn cached(&self, start: u64, length: usize) -> Result<Option<Bytes>> {
+        Ok(self
+            .cache
+            .lock()
+            .map_err(|_| anyhow!("remote cache lock poisoned"))?
+            .get(self.id, start, length))
+    }
+
+    /// Adds a range that starts at `start` to the cache.
+    fn keep(&self, start: u64, bytes: Bytes) -> Result<()> {
+        self.cache
+            .lock()
+            .map_err(|_| anyhow!("remote cache lock poisoned"))?
+            .insert(self.id, start, bytes);
+        Ok(())
     }
 
     pub(crate) fn len(&self) -> u64 {
@@ -308,12 +354,7 @@ impl RemoteObject {
             .checked_add(length as u64)
             .filter(|end| *end <= self.length)
             .ok_or_else(|| anyhow!("read past the end of the remote object"))?;
-        if let Some(bytes) = self
-            .cache
-            .lock()
-            .map_err(|_| anyhow!("remote cache lock poisoned"))?
-            .get(start, length)
-        {
+        if let Some(bytes) = self.cached(start, length)? {
             return Ok(bytes);
         }
         let target = self.target.clone();
@@ -342,10 +383,7 @@ impl RemoteObject {
         }
         let bytes = Bytes::from(body);
         if length <= MAX_CACHED_RANGE_BYTES {
-            self.cache
-                .lock()
-                .map_err(|_| anyhow!("remote cache lock poisoned"))?
-                .insert(start, bytes.clone());
+            self.keep(start, bytes.clone())?;
         }
         Ok(bytes)
     }
@@ -405,31 +443,34 @@ impl RemoteObject {
 
 /// The ranges fetched most recently, at most [`REMOTE_CACHE_BYTES`] together.
 #[derive(Default)]
-struct RangeCache {
-    ranges: VecDeque<(u64, Bytes)>,
+pub(crate) struct RangeCache {
+    /// Each range's object, start and bytes.
+    ranges: VecDeque<(u64, u64, Bytes)>,
     bytes: usize,
 }
 
 impl RangeCache {
     /// A slice of a cached range that holds `[start, start + length)`.
-    fn get(&mut self, start: u64, length: usize) -> Option<Bytes> {
-        let position = self.ranges.iter().position(|(cached, bytes)| {
-            *cached <= start && start + length as u64 <= cached + bytes.len() as u64
+    fn get(&mut self, object: u64, start: u64, length: usize) -> Option<Bytes> {
+        let position = self.ranges.iter().position(|(owner, cached, bytes)| {
+            *owner == object
+                && *cached <= start
+                && start + length as u64 <= cached + bytes.len() as u64
         })?;
         let entry = self.ranges.remove(position)?;
-        let offset = usize::try_from(start - entry.0).ok()?;
-        let slice = entry.1.slice(offset..offset + length);
+        let offset = usize::try_from(start - entry.1).ok()?;
+        let slice = entry.2.slice(offset..offset + length);
         // Most recently used last.
         self.ranges.push_back(entry);
         Some(slice)
     }
 
-    fn insert(&mut self, start: u64, bytes: Bytes) {
+    fn insert(&mut self, object: u64, start: u64, bytes: Bytes) {
         self.bytes += bytes.len();
-        self.ranges.push_back((start, bytes));
+        self.ranges.push_back((object, start, bytes));
         while self.bytes > REMOTE_CACHE_BYTES {
             match self.ranges.pop_front() {
-                Some((_, evicted)) => self.bytes -= evicted.len(),
+                Some((_, _, evicted)) => self.bytes -= evicted.len(),
                 None => break,
             }
         }
@@ -476,6 +517,13 @@ impl Read for RangeReader {
         if length == 0 {
             return Ok(0);
         }
+        // A footer was read already, but not as whole blocks.
+        let cached = self.object.cached(self.position, length);
+        if let Some(bytes) = cached.map_err(std::io::Error::other)? {
+            buffer[..length].copy_from_slice(&bytes);
+            self.position += length as u64;
+            return Ok(length);
+        }
         // Whole blocks, so a sequential reader hits the cache.
         let block_start = self.position - self.position % READ_BLOCK_BYTES;
         let block_length = (self.object.len() - block_start).min(READ_BLOCK_BYTES) as usize;
@@ -489,6 +537,37 @@ impl Read for RangeReader {
         self.position += length as u64;
         Ok(length)
     }
+}
+
+impl Seek for RangeReader {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        let SeekFrom::Start(position) = to else {
+            return Err(std::io::ErrorKind::Unsupported.into());
+        };
+        self.position = position;
+        Ok(position)
+    }
+}
+
+pub(crate) trait ReadSeek: Read + Seek {}
+impl<T: Read + Seek> ReadSeek for T {}
+
+/// Opens a small file at a path or URL, such as a Delta commit; a remote one is
+/// read a block at a time, the first block with the request that finds its size.
+pub(crate) fn open_any(path: &Path) -> Result<Box<dyn ReadSeek>> {
+    if !is_remote(path) {
+        let file = File::open(path).with_context(|| format!("open {}", path.display()))?;
+        return Ok(Box::new(file));
+    }
+    let url = path.to_str().context("the URL is not valid text")?;
+    let object = RemoteObject::open_in(url, READ_BLOCK_BYTES, SharedCache::default())?;
+    if !object.supports_ranges() {
+        bail!("{}: the server doesn't answer range requests", redact(url));
+    }
+    Ok(Box::new(RangeReader {
+        object: Arc::new(object),
+        position: 0,
+    }))
 }
 
 /// The settings a URL is resolved with: credentials and endpoints from the
@@ -576,18 +655,74 @@ fn parse_aws_credentials(text: &str, profile: &str) -> Option<Credentials> {
     })
 }
 
-/// Turns a URL into the HTTPS request that reads it.
-fn resolve(url: &str, environment: &Environment) -> Result<Target> {
+/// The region of each S3 bucket that turned out to be in another than the settings
+/// say.
+fn regions() -> Result<std::sync::MutexGuard<'static, HashMap<String, String>>> {
+    static REGIONS: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Mutex::default);
+    REGIONS
+        .lock()
+        .map_err(|_| anyhow!("bucket region lock poisoned"))
+}
+
+/// `s3://bucket` of a URL below it.
+fn bucket(url: &str) -> String {
+    url.split('/').take(3).collect::<Vec<_>>().join("/")
+}
+
+/// The process's settings, with the region of the bucket of `url` when known.
+fn region_environment(url: &str) -> Result<Environment> {
+    let mut environment = Environment::from_process();
+    if let Some(region) = regions()?.get(&bucket(url)) {
+        environment.region = Some(region.clone());
+    }
+    Ok(environment)
+}
+
+/// Sends the first request for `url`. S3 answers one to the wrong region with the
+/// bucket's region: it is sent there again, and the region kept for later ones.
+fn first_request(
+    url: &str,
+    query: &str,
+    range: Option<(u64, u64)>,
+    stop: &dyn Fn() -> bool,
+) -> Result<(Target, ureq::http::Response<ureq::Body>)> {
+    let mut environment = region_environment(url)?;
+    let target = resolve(url, query, &environment)?;
+    let response = request(&target, range, stop)?;
+    let Some(region) = response
+        .headers()
+        .get("x-amz-bucket-region")
+        .and_then(|value| value.to_str().ok())
+        .filter(|_| matches!(response.status().as_u16(), 301 | 400))
+        .map(str::to_owned)
+    else {
+        return Ok((target, response));
+    };
+    regions()?.insert(bucket(url), region.clone());
+    environment.region = Some(region);
+    let target = resolve(url, query, &environment)?;
+    let response = request(&target, range, stop)?;
+    Ok((target, response))
+}
+
+/// Turns a URL into the HTTPS request that reads it or, with a `query`, that
+/// lists the bucket or container it names.
+fn resolve(url: &str, query: &str, environment: &Environment) -> Result<Target> {
     let (scheme, rest) = url
         .split_once("://")
         .ok_or_else(|| anyhow!("{url} is not a URL"))?;
     let scheme = scheme.to_ascii_lowercase();
     let split = |rest: &str| -> Result<(String, String)> {
         let (first, key) = rest.split_once('/').unwrap_or((rest, ""));
-        if first.is_empty() || key.is_empty() || key.ends_with('/') {
-            bail!("{url} names a folder; PAVI opens one remote file at a time");
+        if first.is_empty() || (query.is_empty() && (key.is_empty() || key.ends_with('/'))) {
+            bail!("{url} doesn't name a file or folder PAVI can open");
         }
         Ok((first.to_owned(), key.to_owned()))
+    };
+    let and_query = if query.is_empty() {
+        String::new()
+    } else {
+        format!("?{query}")
     };
     match scheme.as_str() {
         "http" | "https" => {
@@ -597,6 +732,7 @@ fn resolve(url: &str, environment: &Environment) -> Result<Target> {
                 url: url.to_owned(),
                 host: host.to_owned(),
                 path: if path.is_empty() { "/" } else { path }.to_owned(),
+                query: String::new(),
                 auth: Auth::Anonymous,
                 headers: Vec::new(),
                 follow_redirects: true,
@@ -633,9 +769,10 @@ fn resolve(url: &str, environment: &Environment) -> Result<Target> {
                 }
             };
             Ok(Target {
-                url: format!("{base}{path}"),
+                url: format!("{base}{path}{and_query}"),
                 host,
                 path,
+                query: query.to_owned(),
                 auth: match &environment.aws {
                     Some(credentials) => Auth::SigV4 {
                         credentials: credentials.clone(),
@@ -652,9 +789,10 @@ fn resolve(url: &str, environment: &Environment) -> Result<Target> {
             let host = "storage.googleapis.com".to_owned();
             let path = format!("/{bucket}/{}", encode_path(&key));
             Ok(Target {
-                url: format!("https://{host}{path}"),
+                url: format!("https://{host}{path}{and_query}"),
                 host,
                 path,
+                query: query.to_owned(),
                 auth: environment
                     .google_token
                     .clone()
@@ -667,16 +805,24 @@ fn resolve(url: &str, environment: &Environment) -> Result<Target> {
             let (account, rest) = split(rest)?;
             let (container, blob) = split(&rest)?;
             let host = format!("{account}.blob.core.windows.net");
-            let path = format!("/{container}/{}", encode_path(&blob));
-            let query = environment
-                .azure_sas
-                .as_deref()
-                .map(|sas| format!("?{}", sas.trim_start_matches('?')))
-                .unwrap_or_default();
+            let path = if blob.is_empty() {
+                format!("/{container}")
+            } else {
+                format!("/{container}/{}", encode_path(&blob))
+            };
+            let sas = environment.azure_sas.as_deref();
+            let and_query = [Some(query), sas.map(|sas| sas.trim_start_matches('?'))]
+                .into_iter()
+                .flatten()
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join("&");
+            let mark = if and_query.is_empty() { "" } else { "?" };
             Ok(Target {
-                url: format!("https://{host}{path}{query}"),
+                url: format!("https://{host}{path}{mark}{and_query}"),
                 host,
                 path,
+                query: query.to_owned(),
                 auth: Auth::Anonymous,
                 headers: vec![("x-ms-version".to_owned(), AZURE_API_VERSION.to_owned())],
                 follow_redirects: true,
@@ -715,6 +861,9 @@ pub fn http_agent() -> &'static ureq::Agent {
             .http_status_as_error(false)
             .user_agent("pavi")
             .max_redirects(5)
+            // The requests that open a folder's files at once reuse connections.
+            .max_idle_connections(folder::PARALLEL_OPENS)
+            .max_idle_connections_per_host(folder::PARALLEL_OPENS)
             .timeout_connect(Some(CONNECT_TIMEOUT))
             .timeout_recv_response(Some(RESPONSE_TIMEOUT))
             .timeout_recv_body(Some(BODY_TIMEOUT))
@@ -800,8 +949,8 @@ fn check_status(status: u16, url: &str, target: &Target) -> Result<()> {
             };
             bail!("access to {url} was denied (HTTP {status}){hint}")
         }
-        404 => bail!("{url} was not found"),
-        416 => bail!("{url} is empty"),
+        404 => bail!(Missing(format!("{url} was not found"))),
+        416 => bail!(Missing(format!("{url} is empty"))),
         _ => bail!("{url}: the server answered HTTP {status}"),
     }
 }
@@ -837,8 +986,8 @@ fn sign_v4(
         .collect::<Vec<_>>()
         .join(";");
     let canonical_request = format!(
-        "GET\n{}\n\n{canonical_headers}\n{signed_names}\n{EMPTY_SHA256}",
-        target.path
+        "GET\n{}\n{}\n{canonical_headers}\n{signed_names}\n{EMPTY_SHA256}",
+        target.path, target.query
     );
     let scope = format!("{date}/{region}/s3/aws4_request");
     let string_to_sign = format!(
@@ -973,19 +1122,20 @@ mod tests {
             google_token: Some("token".into()),
             ..Environment::default()
         };
-        let s3 = resolve("s3://my-bucket/dir/a b.parquet", &environment).unwrap();
+        let s3 = resolve("s3://my-bucket/dir/a b.parquet", "", &environment).unwrap();
         assert_eq!(
             s3.url,
             "https://my-bucket.s3.eu-west-1.amazonaws.com/dir/a%20b.parquet"
         );
         assert_eq!(s3.auth, Auth::Anonymous);
-        let dotted = resolve("s3://my.bucket/a.parquet", &environment).unwrap();
+        let dotted = resolve("s3://my.bucket/a.parquet", "", &environment).unwrap();
         assert_eq!(
             dotted.url,
             "https://s3.eu-west-1.amazonaws.com/my.bucket/a.parquet"
         );
         let minio = resolve(
             "s3://b/k.parquet",
+            "",
             &Environment {
                 s3_endpoint: Some("http://localhost:9000/".into()),
                 ..Environment::default()
@@ -995,18 +1145,18 @@ mod tests {
         assert_eq!(minio.url, "http://localhost:9000/b/k.parquet");
         assert_eq!(minio.host, "localhost:9000");
 
-        let gs = resolve("gs://bucket/k.parquet", &environment).unwrap();
+        let gs = resolve("gs://bucket/k.parquet", "", &environment).unwrap();
         assert_eq!(gs.url, "https://storage.googleapis.com/bucket/k.parquet");
         assert_eq!(gs.auth, Auth::Bearer("token".into()));
-        let az = resolve("az://acct/container/dir/k.parquet", &environment).unwrap();
+        let az = resolve("az://acct/container/dir/k.parquet", "", &environment).unwrap();
         assert_eq!(
             az.url,
             "https://acct.blob.core.windows.net/container/dir/k.parquet?sv=1&sig=x"
         );
 
-        assert!(resolve("s3://bucket/dir/", &environment).is_err());
-        assert!(resolve("s3://bucket", &environment).is_err());
-        assert!(resolve("ftp://h/a", &environment).is_err());
+        assert!(resolve("s3://bucket/dir/", "", &environment).is_err());
+        assert!(resolve("s3://bucket", "", &environment).is_err());
+        assert!(resolve("ftp://h/a", "", &environment).is_err());
     }
 
     /// The "GET Object" example from the AWS Signature Version 4 documentation.
@@ -1016,6 +1166,7 @@ mod tests {
             url: "https://examplebucket.s3.amazonaws.com/test.txt".into(),
             host: "examplebucket.s3.amazonaws.com".into(),
             path: "/test.txt".into(),
+            query: String::new(),
             auth: Auth::Anonymous,
             headers: Vec::new(),
             follow_redirects: false,
@@ -1034,6 +1185,20 @@ mod tests {
             "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request, \
              SignedHeaders=host;range;x-amz-content-sha256;x-amz-date, \
              Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41"
+        );
+        // The "GET Bucket (List Objects)" example.
+        let listing = Target {
+            path: "/".into(),
+            query: "max-keys=2&prefix=J".into(),
+            ..target
+        };
+        let mut headers = Vec::new();
+        sign_v4(&listing, &credentials, "us-east-1", &mut headers, when);
+        assert!(
+            headers.last().unwrap().1.ends_with(
+                "Signature=34b48302e7b5fa45bde8084f4b7868a86f0a534bc59db6670ed5711ef69dc6f7"
+            ),
+            "{headers:?}"
         );
     }
 
@@ -1067,15 +1232,19 @@ mod tests {
     #[test]
     fn cache_serves_contained_ranges_and_stays_bounded() {
         let mut cache = RangeCache::default();
-        cache.insert(100, Bytes::from(vec![7_u8; 50]));
-        assert_eq!(cache.get(110, 10).unwrap().len(), 10);
-        assert!(cache.get(140, 20).is_none());
+        cache.insert(1, 100, Bytes::from(vec![7_u8; 50]));
+        assert_eq!(cache.get(1, 110, 10).unwrap().len(), 10);
+        assert!(cache.get(1, 140, 20).is_none());
+        assert!(cache.get(2, 110, 10).is_none(), "another object's range");
         let big = MAX_CACHED_RANGE_BYTES;
-        cache.insert(1_000, Bytes::from(vec![0_u8; big]));
-        cache.insert(2_000_000_000, Bytes::from(vec![0_u8; big]));
-        cache.insert(4_000_000_000, Bytes::from(vec![0_u8; big]));
+        cache.insert(1, 1_000, Bytes::from(vec![0_u8; big]));
+        cache.insert(1, 2_000_000_000, Bytes::from(vec![0_u8; big]));
+        cache.insert(1, 4_000_000_000, Bytes::from(vec![0_u8; big]));
         assert!(cache.bytes <= REMOTE_CACHE_BYTES);
-        assert!(cache.get(110, 10).is_none(), "the oldest range was evicted");
+        assert!(
+            cache.get(1, 110, 10).is_none(),
+            "the oldest range was evicted"
+        );
     }
 
     /// Serves `body` over plain HTTP on localhost, answering `Range` requests

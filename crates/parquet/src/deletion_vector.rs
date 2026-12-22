@@ -179,7 +179,7 @@ fn base85(text: &str) -> Result<Vec<u8>> {
 
 /// Reads one vector from a `.bin` file: its size, its bytes, and their CRC-32.
 fn read_stored(path: &Path, offset: u64, size: usize) -> Result<Vec<u8>> {
-    let mut file = std::fs::File::open(path)?;
+    let mut file = crate::remote::open_any(path)?;
     let mut version = [0];
     file.read_exact(&mut version)?;
     if version != [1] {

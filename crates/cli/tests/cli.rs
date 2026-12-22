@@ -9,10 +9,12 @@
 #![expect(clippy::unwrap_used)]
 
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use arrow_array::{ArrayRef, Int64Array, RecordBatch, StringArray};
 use parquet::arrow::ArrowWriter;
@@ -263,4 +265,209 @@ fn update_options_take_nothing_else() {
         let output = run(arguments);
         assert_eq!(output.status.code(), Some(2), "{arguments:?}");
     }
+}
+
+/// A store that speaks enough of S3's protocol for PAVI: signed requests, listings
+/// of two objects a page and ranges. It serves the files below `root` as the bucket
+/// `lake`, which is in `eu-north-1`, and counts the requests it answers.
+fn object_store(root: PathBuf) -> (String, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let requests = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&requests);
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let (root, counter) = (root.clone(), Arc::clone(&counter));
+            std::thread::spawn(move || {
+                let _ = answer(stream, &root, &counter);
+            });
+        }
+    });
+    (format!("http://{address}"), requests)
+}
+
+fn answer(mut stream: TcpStream, root: &Path, counter: &AtomicUsize) -> std::io::Result<()> {
+    let mut reader = BufReader::new(stream.try_clone()?);
+    loop {
+        let (mut path, mut range, mut region) = (String::new(), None, false);
+        loop {
+            let mut line = String::new();
+            if reader.read_line(&mut line)? == 0 {
+                return Ok(());
+            }
+            if line == "\r\n" {
+                break;
+            }
+            let lower = line.to_ascii_lowercase();
+            if let Some(rest) = line.strip_prefix("GET /lake/") {
+                path = rest.split(' ').next().unwrap().to_owned();
+            } else if let Some(bytes) = lower.strip_prefix("range: bytes=") {
+                let (first, last) = bytes.trim().split_once('-').unwrap();
+                range = Some((
+                    first.parse::<usize>().unwrap(),
+                    last.parse::<usize>().unwrap(),
+                ));
+            }
+            region |= lower.starts_with("authorization:") && lower.contains("/eu-north-1/s3/");
+        }
+        counter.fetch_add(1, Ordering::Relaxed);
+        let (status, headers, body) = if !region {
+            let header = "x-amz-bucket-region: eu-north-1\r\n".to_owned();
+            ("400 Bad Request", header, Vec::new())
+        } else if let Some(query) = path.strip_prefix('?') {
+            ("200 OK", String::new(), listing(root, query))
+        } else {
+            let file = root.join(path.replace("%20", " ").replace("%3D", "="));
+            match (std::fs::read(file), range) {
+                (Ok(bytes), Some((first, last))) if first < bytes.len() => {
+                    let last = last.min(bytes.len() - 1);
+                    let header = format!("Content-Range: bytes {first}-{last}/{}\r\n", bytes.len());
+                    let part = bytes[first..=last].to_vec();
+                    ("206 Partial Content", header, part)
+                }
+                _ => ("404 Not Found", String::new(), Vec::new()),
+            }
+        };
+        let head = format!(
+            "HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\n\r\n",
+            body.len()
+        );
+        stream.write_all(&[head.as_bytes(), &body].concat())?;
+    }
+}
+
+fn listing(root: &Path, query: &str) -> Vec<u8> {
+    fn walk(folder: &Path, below: &str, objects: &mut Vec<(String, u64)>) {
+        for entry in std::fs::read_dir(folder).unwrap().flatten() {
+            let name = format!("{below}{}", entry.file_name().to_str().unwrap());
+            if entry.path().is_dir() {
+                walk(&entry.path(), &format!("{name}/"), objects);
+            } else {
+                objects.push((name, entry.metadata().unwrap().len()));
+            }
+        }
+    }
+    let parameter = |name: &str| {
+        let value = query.split('&').find_map(|part| part.strip_prefix(name));
+        value
+            .unwrap_or_default()
+            .replace("%2F", "/")
+            .replace("%3D", "=")
+            .replace("%20", " ")
+    };
+    let (prefix, after) = (parameter("prefix="), parameter("continuation-token="));
+    let page = parameter("max-keys=").parse::<usize>().unwrap().min(2);
+    let mut objects = Vec::new();
+    walk(root, "", &mut objects);
+    objects.retain(|(name, _)| name.starts_with(&prefix) && *name > after);
+    objects.sort();
+    let mut xml = "<ListBucketResult><EncodingType>url</EncodingType>".to_owned();
+    for (name, size) in objects.iter().take(page) {
+        let name = name.replace(' ', "+").replace('=', "%3D");
+        xml += &format!("<Contents><Key>{name}</Key><Size>{size}</Size></Contents>");
+    }
+    if objects.len() > page {
+        let next = &objects[page - 1].0;
+        xml += &format!("<NextContinuationToken>{next}</NextContinuationToken>");
+    }
+    (xml + "</ListBucketResult>").into_bytes()
+}
+
+#[test]
+fn a_remote_folder_reads_like_the_local_one() {
+    let bucket = tempfile::tempdir().unwrap();
+    let root = bucket.path();
+    let copy = |rows: i64, to: &str| {
+        let to = root.join(to);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::rename(fixture(root, rows), to).unwrap();
+    };
+    copy(3, "plain/day=2024-01-01/a b.parquet");
+    copy(2, "plain/day=2024-01-02/a.parquet");
+    copy(1, "plain/day=2024-01-02/_hidden.parquet");
+    copy(1, "plain/day=2024-01-02-x/b.parquet");
+    // A Delta table that replaced `old`, with a row of `new` deleted by a vector
+    // (the one Databricks wrote for rows 0 and 9).
+    copy(4, "table/old.parquet");
+    copy(12, "table/BH/new.parquet");
+    std::fs::write(
+        root.join("table/deletion_vector_d2c639aa-8816-431a-aaf6-d3fe2512ff61.bin"),
+        [
+            0x01, 0x00, 0x00, 0x00, 0x24, 0xd1, 0xd3, 0x39, 0x64, 0x01, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x3a, 0x30, 0x00, 0x00, 0x01, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x01, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x09, 0x00, 0x2a,
+            0x67, 0x18, 0x46,
+        ],
+    )
+    .unwrap();
+    std::fs::create_dir(root.join("table/_delta_log")).unwrap();
+    let log = |version: u32, lines: &str| {
+        let path = root.join(format!("table/_delta_log/{version:020}.json"));
+        std::fs::write(path, lines).unwrap();
+    };
+    log(
+        0,
+        r#"{"protocol":{"minReaderVersion":3,"readerFeatures":["deletionVectors"]}}
+{"metaData":{"schemaString":"{\"fields\":[{\"name\":\"id\",\"type\":\"long\"},{\"name\":\"name\",\"type\":\"string\"}]}"}}
+{"add":{"path":"old.parquet"}}"#,
+    );
+    log(
+        1,
+        r#"{"remove":{"path":"old.parquet"}}
+{"add":{"path":"BH/new.parquet","deletionVector":{"storageType":"u","pathOrInlineDv":"^-aqEH.-t@S}K{vb[*k^","offset":1,"sizeInBytes":36,"cardinality":2}}}"#,
+    );
+
+    let (endpoint, requests) = object_store(root.to_owned());
+    let remote = |arguments: &[&str]| {
+        pavi_cli()
+            .args(arguments)
+            .env("AWS_ENDPOINT_URL", &endpoint)
+            .env("AWS_ACCESS_KEY_ID", "key")
+            .env("AWS_SECRET_ACCESS_KEY", "secret")
+            .env("AWS_REGION", "us-east-1")
+            .output()
+            .unwrap()
+    };
+    for (folder, url, rows) in [
+        ("plain", "s3://lake/plain/", 6),
+        // Without the slash it could be an object, and is looked for first.
+        ("plain", "s3://lake/plain", 6),
+        ("table", "s3://lake/table", 10),
+    ] {
+        let local = run(&[text(&root.join(folder)), "--format", "jsonl"]);
+        let output = remote(&[url, "--format", "jsonl"]);
+        assert!(output.status.success(), "{url}: {}", stderr(&output));
+        assert_eq!(stdout(&output), stdout(&local), "{url}");
+        assert_eq!(stdout(&output).lines().count(), rows, "{url}");
+    }
+    let filtered = remote(&["s3://lake/plain", "--count", "--filter", "day = 2024-01-01"]);
+    assert_eq!(stdout(&filtered), "3\n");
+
+    for (url, message) in [
+        ("s3://lake/nothing", "nothing was not found"),
+        ("s3://lake/nothing/", "holds no .parquet files"),
+        ("s3://lake", "table/ is a Delta table"),
+        (
+            "s3://lake/table/BH",
+            "holds only some files of the Delta table",
+        ),
+    ] {
+        let output = remote(&[url, "--count"]);
+        assert_eq!(output.status.code(), Some(1), "{url}");
+        assert!(
+            stderr(&output).contains(message),
+            "{url}: {}",
+            stderr(&output)
+        );
+    }
+
+    // A file more takes one request more: the one that reads its footer.
+    let count = |url: &str| {
+        let before = requests.load(Ordering::Relaxed);
+        assert!(remote(&[url, "--count"]).status.success());
+        requests.load(Ordering::Relaxed) - before
+    };
+    let first = count("s3://lake/plain/day=2024-01-01/");
+    copy(1, "plain/day=2024-01-01/z.parquet");
+    assert_eq!(count("s3://lake/plain/day=2024-01-01/"), first + 1);
 }

@@ -50,8 +50,9 @@ pub struct Args {
     ///
     /// A Parquet, CSV, TSV, JSON or Arrow file; a folder of Parquet files, read
     /// as one table (folders named key=value become columns); an https://,
-    /// s3://, gs:// or az:// URL; or - for standard input, which is saved to a
-    /// temporary file and told apart by its first bytes.
+    /// s3://, gs:// or az:// URL, the last three also of a folder; or - for
+    /// standard input, which is saved to a temporary file and told apart by its
+    /// first bytes.
     #[arg(
         value_name = "FILE",
         value_hint = ValueHint::AnyPath,

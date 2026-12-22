@@ -72,7 +72,8 @@ Each budget is a named constant. Change it in one place and update this table.
 | Change check of the open tab (ADR 0018) | one in flight, every 2 s; one `stat` per file (≤ 4,096) and per searched folder (the folder times kept are bounded by the 100,000 entries a search looks at) | `watch::CHANGE_CHECK_INTERVAL` |
 | CSV / JSON type inference (ADR 0007) | first 10,000 records | `convert::MAX_INFER_ROWS` |
 | Reading CSV, JSON, Arrow into Parquet | 8,192-row batches; a row group is written at 262,144 rows or 64 MB buffered; the temporary file ≤ 32 GiB | `convert::BATCH_ROWS`, `ROW_GROUP_ROWS`, `MAX_BUFFERED_BYTES`, `MAX_CONVERTED_BYTES` |
-| Remote range cache (ADR 0008) | 256 MB per object; ranges over 128 MB are not kept | `remote::REMOTE_CACHE_BYTES`, `MAX_CACHED_RANGE_BYTES` |
+| Remote range cache (ADR 0008) | 256 MB per object, or for all of a folder's objects together; ranges over 128 MB are not kept | `remote::REMOTE_CACHE_BYTES`, `MAX_CACHED_RANGE_BYTES` |
+| Remote folder (ADR 0041) | listed 1,000 objects a page, each page ≤ 8 MB, within the folder limits above; 16 files opened at once, 64 KB read from the end of each | `remote::folder::LIST_PAGE`, `MAX_LIST_PAGE_BYTES`, `PARALLEL_OPENS`, `FOOTER_BYTES` |
 | Remote download (no range requests; CSV, JSON, Arrow) | 32 GiB | `remote::MAX_DOWNLOAD_BYTES` |
 | Arrow file metadata message / decompressed buffer | 64 MB / 1 GB | `convert::MAX_ARROW_MESSAGE_BYTES`, `MAX_ARROW_BUFFER_BYTES` |
 | Update (ADR 0037): release listing / checksum / archive / each program | 1 MB / 1 KB / 256 MB (held in memory) / 512 MB | `pavi_update::MAX_METADATA_BYTES`, `MAX_CHECKSUM_BYTES`, `MAX_ARCHIVE_BYTES`, `archive::MAX_PROGRAM_BYTES` |

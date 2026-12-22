@@ -21,7 +21,7 @@ Download the archive for your system from the [latest release](https://github.co
 
 **Open**
 - Parquet, CSV/TSV, JSON and JSON Lines, Arrow/Feather, and Excel/OpenDocument workbooks (one sheet at a time). Import options for delimiter, header, encoding and sheet.
-- Remote files by `https://`, `s3://`, `gs://` and `az://`. Parquet is read in place with range requests, so only what you look at is downloaded.
+- Remote files by `https://`, `s3://`, `gs://` and `az://`, and whole folders and Delta tables on S3, Google Cloud Storage and Azure (`s3://bucket/folder/`). Parquet is read in place with range requests, so only what you look at is downloaded.
 - A folder of Parquet files as one table, including `key=value` partition folders and files whose columns differ.
 - A local Delta Lake table, as its newest version: only the files its log says it holds now, without the rows its deletion vectors delete.
 - Each file or folder in its own tab. Tabs and preferences are restored on the next start. The app notices when a file changes on disk and offers to reload.
@@ -87,7 +87,7 @@ pavi-cli --man > ~/.local/share/man/man1/pavi-cli.1         # then: man pavi-cli
 
 ## Limits
 
-- Up to 16 tabs. A folder opens at most 4,096 files, found within 16 folder levels.
+- Up to 16 tabs. A folder opens at most 4,096 files, found within 16 folder levels. An `https://` address opens one file, not a folder.
 - Delta tables with files outside their folder, or with features PAVI doesn't know, are refused with the reason, as are Iceberg tables, rather than shown with rows they no longer have.
 - CSV, JSON, Arrow and Excel files are first read into a temporary Parquet file of at most 32 GiB. ORC and Feather v1 are not supported.
 - One side of a SQL join must fit in memory after its filters (1,000,000 rows).

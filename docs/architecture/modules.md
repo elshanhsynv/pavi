@@ -68,6 +68,7 @@ crates/parquet/src/            (parquet_reader)
 ├── change.rs       FileStamp, FolderStamp, FileChanged: noticing that the files a source read changed on disk (ADR 0018)
 ├── join.rs         hash joins (inner, left, semi, anti) into a temporary table; TempTableWriter (ADR 0009)
 ├── remote.rs       URLs (ADR 0008): resolving s3/gs/az URLs, SigV4, RemoteObject (range requests, range cache, download), RemoteReader (ChunkReader)
+├── remote/folder.rs  folders in object storage (ADR 0041): listings, opening many files at once
 ├── statistics.rs   row-group statistics → display text, typed by the column's Arrow type
 ├── metadata.rs     DatasetMetadata, RowGroupInfo, ColumnInfo, ColumnStatistics; row→row-group math
 ├── page.rs         PAGE_ROWS = 4096 (and PAGE_LEN, the same as a usize), PageKey, RowWindow, DataPage
@@ -206,7 +207,7 @@ State changes happen by direct method calls. Every "restart" (open, filter, SQL,
 
 | Function | What it reads | Ref |
 |---|---|---|
-| `ParquetSource::open` | A file, a URL (read with range requests or downloaded, ADR 0008), or every `.parquet` file in a folder (`open_cancellable` stops between files). Bytes are read through `Handle` (a local `File` or a `RemoteReader`), the `ChunkReader` every read path uses. Footers only (`ArrowReaderMetadata::load`, default options → **no page index**; a filtered scan reads the page index and bloom filters of its columns per row group, ADR 0014); builds row-group index + statistics strings | `source/open.rs` |
+| `ParquetSource::open` | A file, a URL (read with range requests or downloaded, ADR 0008), or every `.parquet` file in a local or remote folder (`open_cancellable` stops between files). Bytes are read through `Handle` (a local `File` or a `RemoteReader`), the `ChunkReader` every read path uses. Footers only (`ArrowReaderMetadata::load`, default options → **no page index**; a filtered scan reads the page index and bloom filters of its columns per row group, ADR 0014); builds row-group index + statistics strings | `source/open.rs` |
 | `reader_for` | **Re-opens the row group's file** for every read (a window that crosses files uses one reader per file; partition columns are added by `reorder_batch`), builds a `ParquetRecordBatchReader` with `ProjectionMask::roots`, row groups, optional `RowSelection`, batch size 4096 | `source/read.rs` |
 | `read_window_batches` / `read_window` | Rows `[first, first+n)` → overlapping row groups + skip/select `RowSelection` | `source/read.rs` |
 | `read_page` | `read_window` for page `i` through the `Mutex<PageCache>` | `source/read.rs` |
@@ -225,7 +226,7 @@ One implicit command. Arguments (`crates/cli/src/args.rs`), shown by `-h` under 
 
 | Arg | Meaning |
 |---|---|
-| `FILE` (positional, required) | Anything `ParquetSource::open` opens (or, with `--input-format`, `ParquetSource::open_as`, which reads one file as the given format whatever its extension): a Parquet file, a folder, a CSV/JSON/Arrow file or a remote URL; or `-`: standard input copied to `<temp>/pavi-stdin-<pid>-<nanos>/stdin.<ext>` (≤ `MAX_STDIN_BYTES`), the extension chosen from the first bytes (`PAR1`, `ARROW1`, an IPC continuation marker, `{`/`[`, else CSV), deleted after the run (`files.rs`) |
+| `FILE` (positional, required) | Anything `ParquetSource::open` opens (or, with `--input-format`, `ParquetSource::open_as`, which reads one file as the given format whatever its extension): a Parquet file, a folder, a CSV/JSON/Arrow file or the URL of a remote file or folder; or `-`: standard input copied to `<temp>/pavi-stdin-<pid>-<nanos>/stdin.<ext>` (≤ `MAX_STDIN_BYTES`), the extension chosen from the first bytes (`PAR1`, `ARROW1`, an IPC continuation marker, `{`/`[`, else CSV), deleted after the run (`files.rs`) |
 | `--format F` | `table`, or `csv`, `tsv`, `jsonl` (alias `json`), `parquet`, `arrow`: rows only, streamed with `parquet_reader::export::BatchWriter`. Default: `--output`'s extension, else `table` |
 | `--sql "QUERY"` | The app's SQL subset run by `pavi_query` on a `Runtime` started for it (`query.rs`). `FILE` is `dataset` and also its `table_name` (`stdin` for `-`). Planned before any output; `--head`/`--offset` cut the result, and the execution is cancelled once `--head` rows are out. The table shows the result without the file summary. Excludes `--filter`, `--sort`, `--columns`, `--count`, `--schema`, `--stats`, `--quiet` |
 | `--profile` | One row per column of `--columns` (≤ `MAX_FILE_PROFILE_COLUMNS`, else an error naming `--columns`): column, type, rows, nulls, distinct, distinct_capped, min, max, mean, min_length, max_length, mean_length (text columns, in characters), top_value, top_count, from `parquet_reader::profile::FileProfiler` fed by `Rows::for_each` (so `--filter` works). The top value is left empty when the distinct count capped; a list, struct or map shows the footer's null count (empty when unknown). Excludes `--count`, `--schema`, `--stats`, `--sql`, `--sort`, `--offset`, `--head`, `--quiet` |

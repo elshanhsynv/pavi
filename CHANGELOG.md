@@ -8,6 +8,7 @@ matches the tag as the GitHub Release notes, so write entries for users.
 ## [Unreleased]
 
 ### Added
+- Open a whole folder on S3, Google Cloud Storage or Azure as one table, such as `s3://bucket/sales/`, `gs://bucket/sales/` or `az://account/container/sales/`. It works like a local folder: `key=value` folders become columns, and a Delta table shows its newest version. Your credentials need permission to list the bucket as well as to read it.
 - Open a Delta Lake table by its folder. PAVI reads the table's log and shows its newest version, with the partition columns as the dates, numbers or text the table says they are. The Inspector and `pavi-cli` show the version, and PAVI offers a reload when a new one is committed. Rows deleted through deletion vectors are left out everywhere, and the Inspector and `pavi-cli` say how many. Renamed and dropped columns (column mapping) show as the table has them now, inside nested columns too. Tables with files outside their folder can't be read yet, and say so.
 
 ### Changed
